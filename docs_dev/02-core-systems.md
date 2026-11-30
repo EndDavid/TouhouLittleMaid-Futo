@@ -1119,7 +1119,7 @@ AI 回复里的 `tts_text` 现在会被真的念出来。链路与上游一致�
 
 | 位置 | 上游（Forge 1.18.2） | 本移植版 | 原因 |
 |---|---|---|---|
-| 播放内存音频 | 覆写 `SoundInstance#getStream` | `SoundEngineMixin` 重定向 `SoundBufferLibrary#getStream` | `SoundInstance#getStream` 是 Forge 打在 `SoundInstance` 上的补丁方法，Fabric 原版接口没有 |
+| 播放内存音频 | 覆写 `SoundInstance#getStream` | `SoundEngineMixin` 记下正在装配的实例 + `SoundBufferLibraryMixin` 在取流 HEAD 换回来 | `SoundInstance#getStream` 是 Forge 打在 `SoundInstance` 上的补丁方法，Fabric 原版接口没有；而且不能在 `SoundEngine#play` 里 redirect（见下节） |
 | 系统旁白 | AT 打开 `NarratorChatListener#narrator` | `NarratorChatListenerAccessor`（`@Accessor`） | 同上：本仓库没有 AT |
 | `OggReader` | 还负责读自定义音色包（文件 / zip） | 只保留「识别 Vorbis / Opus」 | 音色包属于「女仆音色包」子系统 |
 | `OpusAudioStream#read` | 按帧读，整帧写入缓冲区 | 整段 PCM + 读指针 | 上游末尾会混进上一帧的残留字节（一声杂音），且 `size < frameSize` 时会误判为播放结束 |
@@ -1137,13 +1137,50 @@ AI 回复里的 `tts_text` 现在会被真的念出来。链路与上游一致�
 它只是**占位**：`stream: true` 让声音引擎走流式分支，真正的字节由
 `MaidAISoundInstance#createStream()` 提供。解码失败时退回这段静音，而不是崩溃。
 
+### 与 Etched 的 `@Redirect` 冲突（1.0-futo 之后改成不冲突的注入点）
+最初的做法是在 `SoundEngine#play` 里 `@Redirect` 那次
+`SoundBufferLibrary#getStream(ResourceLocation, boolean)` 调用。这个位置 Etched 也 redirect
+（它要给自己的在线音频换流）。Mixin **对一条指令只允许一个 `@Redirect`**，输的一方不是静默降级，
+而是直接让游戏崩掉：
+```
+@Redirect conflict. Skipping ... -> redirected by ...
+Critical injection failure: Redirector ... failed injection check, (0/1) succeeded.
+```
+两个方向都实测过，都会崩：
+| 环境 | 谁先应用 | 结果 |
+|---|---|---|
+| 开发环境（`run/mods` 放入 Etched 2.2.1 + Pollen 1.6.1） | 本模组 | Etched 的 redirect 失效 → `Mixin transformation of SoundEngine failed` → 进不了主菜单 |
+| 玩家整合包（486 个模组） | Etched | 本模组失效 → 同样的异常，但被算到 ComputerCraft 的 entrypoint 头上（异常是在它触发 `SoundEngine` 类加载时抛出的），看起来像「CC 崩了」 |
+现在的分工，两处都是 `@Inject`，彼此不冲突、也不与任何 redirect 冲突：
+| 位置 | 作用 |
+|---|---|
+| `SoundEngineMixin`（`play` HEAD / RETURN） | 用 `ThreadLocal` 记下「这条 `play` 正在装配哪条声音」，RETURN 时清掉 |
+| `SoundBufferLibraryMixin`（`getStream` HEAD，`cancellable`） | 若记录的实例是 `MaidAISoundInstance`，用 `createStream()` 的流替换；否则放行 |
+之所以能在「取流处」而不是「调用处」替换，是因为 Etched 的 redirect 对非在线音频正是回落到
+`library.getStream(path, looping)`（反编译 `gg.moonflower.etched.core.mixin.fabric.client.SoundEngineMixin`
+可见），所以两家能同时生效。若将来有模组在**调用处**就把流吞掉、完全不碰 `SoundBufferLibrary`，
+本模组的 AI 语音会退化成静音 —— 但不会崩。
+`MaidSoundContext.overrideStream` 里还有一个 `ThreadLocal<Boolean> FALLBACK` 哨兵：解码失败时
+要回落到注册的占位静音（`library.getStream`），而这个回落本身会再次进入同一个注入口，
+若 `CompletableFuture` 恰好在渲染线程完成就会无限递归。
 ### 验证到什么程度
-
 - `./gradlew.bat build` = BUILD SUCCESSFUL；`check-encoding.ps1` = `FFFD_CHARS=0`。
-- `runClient` 到主菜单：`Sound engine started` 正常打印、`run/crash-reports` 为空 ——
-  说明 `SoundEngineMixin` 已成功应用到 `SoundEngine#play`（`defaultRequire: 1`，失败会直接崩溃）。
+- `runClient` 到主菜单：`Sound engine started` 正常打印、`run/crash-reports` 为空。
+- **带 Etched 启动**（`run/mods` 里有 `etched-fabric-2.2.1+1.18.2.jar` 与 `pollen-fabric-1.6.1+1.18.2.jar`）：
+  `latest.log` 里 `@Redirect conflict` 计数 **0**，主菜单正常加载。改之前的同一套环境必崩。
+- **抓流路径已实测**：临时在 `overrideStream` 打一行日志后启动，菜单音乐触发取流时打印
+  ```
+  [SNDPROBE] getStream path=minecraft:sounds/music/menu/menu4.ogg playing=SoundInstance[minecraft:music.menu]
+  ```
+  同时证明三件事：`play` HEAD 确实记下了实例、`getStream` HEAD 注入口确实被调用、
+  非女仆实例被正确放行（音乐照常播放）。
+- **替换本身也实测过**：临时让注入口无条件返回 `maid/empty.ogg` 解出来的 `OggAudioStream`，
+  引擎接受并播放（`fmt=PCM_SIGNED 6000.0 Hz, 16 bit, mono`），没有 OpenAL / 解码报错。
+  探针已全部移除（`grep SNDPROBE src/` = 0）。
 - **未验证**：真实 TTS 站点的合成与播放（需要玩家的 `api_key` 或本地 GPT-SoVITS）、
   系统旁白在 Windows 上是否真的出声、Opus 解码后的音质。
+- `run/mods/` 里的 Etched 与 Pollen **故意留着**（`run/` 已被 gitignore）：以后每轮
+  `runClient` 冒烟测试都会顺带复查这个冲突，若有人把实现改回 `@Redirect` 会当场崩。
 
 ## 配置界面：Cloth Config 全量移植，以及「哪些项真的生效」
 上游在 Forge 上把配置界面交给 `ConfigGuiHandler`，Fabric 上没有这个东西，所以这一章记的是

@@ -30,7 +30,8 @@
     "client.ItemRendererMixin",
     "client.ClientTooltipComponentMixin",
     "client.NarratorChatListenerAccessor",
-    "client.SoundEngineMixin"
+    "client.SoundEngineMixin",
+    "client.SoundBufferLibraryMixin"
   ],
   "injectors": {
     "defaultRequire": 1

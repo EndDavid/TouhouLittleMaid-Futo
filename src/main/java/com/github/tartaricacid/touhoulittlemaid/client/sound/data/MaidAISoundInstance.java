@@ -25,7 +25,8 @@ import java.util.concurrent.CompletableFuture;
  * {@code SoundInstance#getStream(SoundBufferLibrary, Sound, boolean)}，那是 Forge 给
  * 1.18.2 打的补丁；Fabric 的原版 {@code SoundInstance} 没有这个方法。
  * 本移植版把这段逻辑放在 {@link #createStream()} 里，由
- * {@code mixin/client/SoundEngineMixin} 在 {@code SoundEngine#play} 取流的位置换回来 ——
+ * {@code mixin/client/SoundEngineMixin}（记下正在装配的实例）与
+ * {@code mixin/client/SoundBufferLibraryMixin}（在取流处换回来）共同完成 ——
  * 效果与上游完全一致：仍然占用原版声音引擎的通道与音量设置。</p>
  *
  * <p><b>为什么保留「占位音效」：</b>注册的 {@code maid.ai_chat} 指向
