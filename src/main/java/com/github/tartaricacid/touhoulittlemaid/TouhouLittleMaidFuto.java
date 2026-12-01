@@ -159,6 +159,10 @@ public final class TouhouLittleMaidFuto implements ModInitializer {
         if (Boolean.getBoolean("futo.snack.selftest")) {
             com.github.tartaricacid.touhoulittlemaid.debug.SnackCabinetSelfTest.init();
         }
+        // 祭坛「单件贡品被吞」自检（仅 -Dfuto.altar.selftest=true，见 build.gradle 的 -PaltarSelftest）
+        if (Boolean.getBoolean("futo.altar.selftest")) {
+            com.github.tartaricacid.touhoulittlemaid.debug.AltarSingleItemSelfTest.init();
+        }
 
         TouhouLittleMaid.LOGGER.info("[Futo] Touhou Little Maid initialized.");
     }

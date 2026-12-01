@@ -406,6 +406,7 @@ Caused by: java.util.zip.ZipException: ZipFile invalid LOC header (bad signature
 `debug`（例如启动参数 `-Dfabric.log.level=debug`）就能全拿回来，不需要改代码。
 例外：以下诊断只在显式开关下运行，日志保持 `info`：
 - `debug/SnackCabinetSelfTest`（`-PsnackSelftest`）、
+- `debug/AltarSingleItemSelfTest`（`-PaltarSelftest`）、
 - `compat/cloth/ClothConfigSelfTest`（`-PclothSelftest`）、
 - `client/TouhouLittleMaidFutoClient` 里的 `download selftest`（`-PdownloadSelftest`），
 - `client/animation/gecko/AnimationManager#DEBUG_ANIM_STATE`（常量，改成 `true` 才输出）。

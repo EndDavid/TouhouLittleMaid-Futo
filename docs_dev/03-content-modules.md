@@ -3185,3 +3185,91 @@ javap -p -c -cp <jar> com.github.tartaricacid.touhoulittlemaid.init.InitCreative
 > 校验脚本有个坑值得记：`model_list` 里少数条目（如 `hakurei_reimu_2`）的 `model` 字段
 > **自带 `.json` 后缀**，其余不带。拼接时若无条件补 `.json`，会得到 `xxx.json.json` 而误报
 > 「模型文件缺失」——第一次就是这么误判了两条。
+
+---
+
+## 祭坛右键放贡品被吞（2026-12-01）
+
+**症状**：往祭坛顶部放合成材料时，物品「有时候」直接从手里消失，祭坛上什么都没出现，
+而且可以反复发生 —— 玩家的描述是「在未知情况下频繁吞掉右键放上去的要合成的物品」。
+
+### 根因：兼容层的 `copyStackWithSize` 省掉了那一次复制
+
+`BlockAltar#takeInOrCraft` 与上游逐字一致：
+
+```java
+altar.handler.setStackInSlot(0, ItemHandlerHelper.copyStackWithSize(playerIn.getMainHandItem(), 1));
+if (!playerIn.isCreative()) {
+    playerIn.getMainHandItem().shrink(1);
+}
+```
+
+问题在 `net.minecraftforge.items.ItemHandlerHelper` 这个 **Forge 兼容层** 里。它当时是：
+
+```java
+if (stack.getCount() == size) {
+    return stack;     // 少了这一次复制
+}
+```
+
+于是「手里只有 1 个、要放 1 个」时 `size == count`，所谓「副本」就是手里那个
+`ItemStack` **对象本身**；`setStackInSlot(0, ...)` 让祭坛槽位指向同一个对象，
+紧接着的 `shrink(1)` 把它清成数量 0 —— 手和祭坛同时空掉。
+
+手里有 2 个以上时数量不同，走的是真复制，所以一切正常。**这就是「未知情况下」的全部含义**：
+只看手里那一摞的数量。而玩家放材料时手上常常恰好只剩 1 个，于是「频繁」。
+
+Forge 本体没有这个捷径。`javap -c` 反查 1.18.2 的 `ItemHandlerHelper#copyStackWithSize`：
+
+```
+0: iload_1                              // size
+1: ifne 8                               // size != 0 就跳到 8
+4: getstatic ItemStack.EMPTY
+7: areturn
+8: aload_0                              // stack
+9: invokevirtual  ItemStack.m_41777_()  // copy()
+12: astore_2
+13: aload_2
+14: iload_1
+15: invokevirtual ItemStack.m_41764_(I)  // setCount(size)
+18: aload_2
+19: areturn
+```
+
+即「0 → EMPTY，否则**一律 copy()** 再 setCount」。修复就是删掉那个捷径。
+
+### 只有祭坛中招，神社没有
+
+`BlockShrine#use` 有完全相同的写法，但它走 `TileEntityShrine#insertStorageItem`
+→ `ItemStackHandler#insertItem`，而本仓库兼容层的 `insertItem` 在槽位为空时存的是
+`stack.copy()`（Forge 存的是原件 `stack`）。多了这一次复制，神社侥幸没坏。
+**别指望这一点**：修完之后两处都只靠 `copyStackWithSize` 保证安全。
+
+### 回归自检：`gradlew runServer -PaltarSelftest`
+
+`debug/AltarSingleItemSelfTest` 用 `MultiBlockAltar#build` 把整座祭坛直接搭在出生点旁，
+然后**真的调用** `BlockState#use(...)`（服务端收到右键包后走的就是这条路），
+分「手持 1 / 2 / 16 个」三档，断言「手上少 1 个、祭坛上多 1 个」。
+
+修复前：
+
+```
+[Futo] altar selftest: altar blocks=38 placeable=6
+[Futo] altar selftest [held x1]: use=CONSUME stored=EMPTY hand=0 -> NOT ok
+[Futo] altar selftest [held x2]: use=CONSUME stored=1x item hand=1 -> ok
+[Futo] altar selftest [held x16]: use=CONSUME stored=1x item hand=15 -> ok
+[Futo] altar selftest: FAIL
+```
+
+修复后：
+
+```
+[Futo] altar selftest: altar blocks=38 placeable=6
+[Futo] altar selftest [held x1]: use=CONSUME stored=1x item hand=0 -> ok
+[Futo] altar selftest [held x2]: use=CONSUME stored=1x item hand=1 -> ok
+[Futo] altar selftest [held x16]: use=CONSUME stored=1x item hand=15 -> ok
+[Futo] altar selftest: PASS
+```
+
+顺手记下这座结构的两组数字，以后改模板可以直接对照：`build` 之后祭坛共 **38** 个方块实体，
+其中接受贡品的位置 **6** 个。

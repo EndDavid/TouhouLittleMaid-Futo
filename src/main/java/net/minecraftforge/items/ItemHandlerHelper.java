@@ -71,16 +71,22 @@ public final class ItemHandlerHelper {
     /**
      * 按指定数量复制一份物品，等价 Forge {@code ItemHandlerHelper#copyStackWithSize}。
      *
-     * <p>空栈直接返回空；数量与原件相同时返回原件本身（Forge 也是这么做的，
-     * 某些调用点依赖这个「不复制」的行为来就地修改）。</p>
+     * <p><b>必须真的复制，不能因为「数量相同」就返回原件。</b> Forge 的字节码是
+     * {size == 0 -> EMPTY; 否则 copy().setCount(size)}，一律 {@code copy()} 。
+     * 曾经这里多了一个 {@code stack.getCount() == size} 的「省一次复制」分支，
+     * 直接让祭坛 / 神社丢贡品：两边都是 {@code copyStackWithSize(hand, 1)} 紧跟
+     * {@code hand.shrink(1)}，手上只有 1 个时「副本」就是手上那个对象本身，
+     * {@code shrink} 把它一起清成了数量 0 —— 贡品凭空消失。
+     * 手上有 2 个以上时数量不同，走的是真复制，所以只有「1 个」会中招。
+     * 回归自检：{@code gradlew runServer -PaltarSelftest}。</p>
+     *
+     * <p>与 Forge 唯一的差别：传入空栈时这里直接返回 {@link ItemStack#EMPTY}，而 Forge 会走
+     * {@code copy()} 得到一个物品为 air、数量非 0 的栈（{@code isEmpty()} 仍为 true，行为等价）。</p>
      */
     @NotNull
     public static ItemStack copyStackWithSize(@NotNull ItemStack stack, int size) {
-        if (stack.isEmpty() || size <= 0) {
+        if (size <= 0 || stack.isEmpty()) {
             return ItemStack.EMPTY;
-        }
-        if (stack.getCount() == size) {
-            return stack;
         }
         ItemStack copy = stack.copy();
         copy.setCount(size);

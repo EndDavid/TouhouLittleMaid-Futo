@@ -223,6 +223,10 @@ loom {
 			if (project.hasProperty('snackSelftest')) {
 				vmArgs "-Dfuto.snack.selftest=true"
 			}
+			// 祭坛「单件贡品被吞」自检：gradlew runServer -PaltarSelftest
+			if (project.hasProperty('altarSelftest')) {
+				vmArgs "-Dfuto.altar.selftest=true"
+			}
 		}
 	}
 }
