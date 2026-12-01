@@ -341,6 +341,50 @@ public class EntityBroom extends AbstractEntityFromItem implements OwnableEntity
         return SoundEvents.WOOL_BREAK;
     }
 
+    /**
+     * 扫帚不发出任何「移动声音」。
+     *
+     * <p><b>它本来是一个 {@link LivingEntity}</b>，而 {@code Entity} 默认的发声意愿是
+     * {@link Entity.MovementEmission#ALL}。于是 1.18.2 的 {@code Entity#move} 里那段逻辑对扫帚同样生效：</p>
+     * <pre>
+     * walkDist += |实际位移| * 0.6;
+     * if (moveDist &gt; nextStep &amp;&amp; !脚下方块.isAir()) playStepSound(...);
+     * </pre>
+     * <p>也就是说：<b>只要扫帚在动，就会按脚下方块的音效一步一声地响</b> ——
+     * 贴地骑着飞时每 tick 0.6~0.75 格，就是每两三 tick 一声，听起来就是「一直不停响脚步声」。</p>
+     *
+     * <p>返回 {@link Entity.MovementEmission#NONE} 后，{@code Entity#move} 里那一整段直接跳过：
+     * 脚步声、游泳声、玩家腿下的 {@code GameEvent.STEP}（监守者会一直发彩光）
+     * 全都不会发生。扫帚是一件道具，不是会走路的生物。</p>
+     *
+     * <p><b>为什么是 {@code public}：</b>父类里它是 {@code protected}，放宽可见性是为了让
+     * {@code debug/BroomSoundSelfTest} 能直接断言这个值 —— 否则只能靠反射。</p>
+     */
+    @Override
+    public Entity.MovementEmission getMovementEmission() {
+        return Entity.MovementEmission.NONE;
+    }
+
+    /**
+     * 扫帚不「踩」在方块上，因此不触发 {@code Block#stepOn}。
+     *
+     * <p>{@code Entity#move} 里的顺序是：先 {@code if (onGround && !isSteppingCarefully()) block.stepOn(...)}，
+     * 再进上面那个发声分支。{@code MovementEmission} 管不到 {@code stepOn}，所以这一条要单独给。</p>
+     *
+     * <p><b>为什么真的会触发：</b>扫帚 {@code noGravity}，停在地上时速度为 0，而
+     * {@code Entity#move} 是用「这一次 move 有没有向下撞到东西」来写 {@code onGround} 的，
+     * 所以它会一直反复：true → 下一 tick 位移为 0 → false → 再被 {@code travel} 里那句
+     * {@code super.travel(new Vec3(0, -0.3f, 0))} 重新撞成 true。于是停在地上的扫帚每两 tick
+     * 就调一次 {@code stepOn} —— 踩在海龟蛋上会一直把蛋踩坏。</p>
+     *
+     * <p>上游 1.20.1 的 {@code travel} 与这里逐字相同，所以这两个毛病上游也有；
+     * 但「摆一把扫帚就听见一路脚步声」对玩家来说只是噪音，这里主动屏蔽。</p>
+     */
+    @Override
+    public boolean isSteppingCarefully() {
+        return true;
+    }
+
     @Override
     protected Item getWithItem() {
         return InitItems.BROOM;

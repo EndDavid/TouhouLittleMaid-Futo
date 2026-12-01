@@ -227,6 +227,10 @@ loom {
 			if (project.hasProperty('altarSelftest')) {
 				vmArgs "-Dfuto.altar.selftest=true"
 			}
+			// 扫帚「放地上一直响脚步声」自检：gradlew runServer -PbroomSelftest
+			if (project.hasProperty('broomSelftest')) {
+				vmArgs "-Dfuto.broom.selftest=true"
+			}
 		}
 	}
 }

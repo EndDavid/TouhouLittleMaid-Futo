@@ -163,6 +163,10 @@ public final class TouhouLittleMaidFuto implements ModInitializer {
         if (Boolean.getBoolean("futo.altar.selftest")) {
             com.github.tartaricacid.touhoulittlemaid.debug.AltarSingleItemSelfTest.init();
         }
+        // 扫帚「放地上一直响脚步声」自检（仅 -Dfuto.broom.selftest=true，见 build.gradle 的 -PbroomSelftest）
+        if (Boolean.getBoolean("futo.broom.selftest")) {
+            com.github.tartaricacid.touhoulittlemaid.debug.BroomSoundSelfTest.init();
+        }
 
         TouhouLittleMaid.LOGGER.info("[Futo] Touhou Little Maid initialized.");
     }

@@ -3273,3 +3273,120 @@ Forge 本体没有这个捷径。`javap -c` 反查 1.18.2 的 `ItemHandlerHelper
 
 顺手记下这座结构的两组数字，以后改模板可以直接对照：`build` 之后祭坛共 **38** 个方块实体，
 其中接受贡品的位置 **6** 个。
+
+---
+
+## 扫帚「放在地上一直响脚步声」（2026-12-01）
+
+**症状**：扫帚摆在地上就一直不停地响脚步声，很吵。
+
+### 根因：扫帚是一个 `LivingEntity`，而脚步声是 `Entity#move` 里的默认行为
+
+`EntityBroom` 继承 `AbstractEntityFromItem` → `LivingEntity`。而 `Entity` 默认的发声意愿是
+`MovementEmission.ALL`，1.18.2 的 `Entity#move` 里有这么一段（`javap -c` 反查）：
+
+```
+emission = getMovementEmission();
+if (!emission.emitsAnything()) goto end;        // 没有发声意愿 -> 整段跳过
+walkDist  += |实际位移| * 0.6;
+moveDist  += sqrt(dx*dx + dy*dy + dz*dz) * 0.6;
+if (moveDist > nextStep && !脚下方块.isAir()) {
+    playStepSound(脚下的方块);              // nextStep = (int)moveDist + 1
+}
+```
+
+两个结论：
+
+- **只要扫帚在动，就按脚下方块的音效一步一声地响**。`nextStep` 是 `(int)moveDist + 1`，也就是
+  每 1.0 的 `moveDist` 一声，折算成世界坐标是每 **1.67 格** 一声。贴地骑着飞时
+  每 tick 走 0.6~0.75 格，于是每 2~3 tick 一声 —— 听起来就是「一直不停」。
+
+- 只有「脚下那个方块不是空气」时才响（`getOnPos()` 就是实体脚部所在的那一格），
+  所以飞高了反而不响 —— 这就是为什么玩家看到的是「**放在地上**才响」。
+
+### 为什么“摆着不动”时完全没声音，以及为什么服务端自检看不到
+
+第一版自检是「摆一把没人骑的扫帚数 240 tick」，结果 `walkDist` 一直是 0、
+`playStepSound` 一次没调 —— 因为静止的扫帚根本不累积 `moveDist`。
+而真正在动的那一份还在客户端：
+
+```
+// Entity#isControlledByLocalInstance() 的字节码
+Entity e = getControllingPassenger();
+if (e instanceof Player p) return p.isLocalPlayer();   // 服务端永远 false
+return !level.isClientSide;
+```
+
+有玩家乘客时，服务端那一份会在 `EntityBroom#travel` 里被 `return` 掉，
+位移全部由本地玩家那一侧模拟。所以自检不靠「让它自己跑」，
+改成**直接调 `Entity#move`** 模拟那几次位移 —— 走的是与客户端完全相同的那段代码。
+
+### 顺带查出来的第二个毛病：`onGround` 在反复横跳
+
+自检的逐 tick 日志里看得很清楚：
+
+```
+t=1 y=69.00000 onGround=true
+t=2 y=69.00000 onGround=false
+t=3 y=69.00000 onGround=true
+...
+```
+
+原因：`Entity#move` 是用「这一次 move 有没有向下撞到东西」来写 `onGround` 的（
+`onGround = verticalCollision && 实际位移.y < 0`）。扫帚 `noGravity`，停在地上时速度为 0，
+于是：true → 下一 tick 位移为 0 → false → 再被 `travel` 里那句 `super.travel(new Vec3(0, -0.3f, 0))`
+重新撞成 true。这个反复本身在 1.20.1 上游也一样（`travel` 逐字相同）。
+
+它的副作用不只是声音：`Entity#move` 里 `stepOn` 写在发声分支之**前**：
+
+```
+if (onGround && !isSteppingCarefully()) {
+    脚下方块.stepOn(level, pos, state, this);
+}
+```
+
+所以停在地上的扫帚每两 tick 就调一次 `stepOn`。1.18.2 里覆写了 `stepOn` 的方块共 5 个：
+`MagmaBlock`、`RedStoneOreBlock`、`SlimeBlock`、`StairBlock`、`TurtleEggBlock` —— 其中
+`TurtleEggBlock#stepOn` 会踩坏海龟蛋，也就是说把扫帚停在蛋上会一直把蛋踩碎。
+
+### 修正
+
+`EntityBroom` 新增两个小覆写（都是「道具不是生物」这个语义）：
+
+| 覆写 | 返回 | 作用 |
+|---|---|---|
+| `getMovementEmission()` | `MovementEmission.NONE` | 整段发声逻辑跳过：脚步声、游泳声、`GameEvent.STEP`（监守者一直发彩光）全都没了 |
+| `isSteppingCarefully()` | `true` | `Block#stepOn` 不再触发（海龟蛋不会被踩碎） |
+
+`getMovementEmission()` 在父类里是 `protected`，这里放宽成 `public`，
+只为了让自检能直接读这个值（否则只能靠反射）。
+
+### 回归自检：`gradlew runServer -PbroomSelftest`
+
+`debug/BroomSoundSelfTest` 在平地上摆一把扫帚，静置 60 tick，再直接调 20 次
+`move(MoverType.SELF, (0.2, 0, 0))`（共 4 格），用 `walkDist` 是否增长做判据 ——
+它与 `playStepSound` 写在**同一个**分支里，所以「没长」就等价于「没响」，
+而不需要真的把声音播出去。
+
+修复前（同一条代码路径，并且确实调到了真的 `playStepSound`）：
+
+```
+[Futo] broom selftest [emission]: ALL (sounds=true) -> NOT ok
+[Futo] broom selftest [parked 60 ticks]: walkDist +0.00000 -> ok
+[STEPPROBE] Block{minecraft:stone} y=69.00000 onGround=false walkDist=1.08000
+[STEPPROBE] Block{minecraft:stone} y=69.00000 onGround=false walkDist=2.04000
+[Futo] broom selftest [moved 20x0.2 blocks]: walkDist +2.40000 -> NOT ok
+[Futo] broom selftest: FAIL (emission=ALL parked=+0.00000 moved=+2.40000)
+```
+
+修复后：
+
+```
+[Futo] broom selftest [emission]: NONE (sounds=false) -> ok
+[Futo] broom selftest [parked 60 ticks]: walkDist +0.00000 -> ok
+[Futo] broom selftest [moved 20x0.2 blocks]: walkDist +0.00000 -> ok
+[Futo] broom selftest: PASS (emission=NONE parked=+0.00000 moved=+0.00000)
+```
+
+（上面那两行 `[STEPPROBE]` 是临时探针，提交前已删；它证明不只是「没累积」，
+而是真的调到了「撞石头的脚步声」。）

@@ -407,6 +407,7 @@ Caused by: java.util.zip.ZipException: ZipFile invalid LOC header (bad signature
 例外：以下诊断只在显式开关下运行，日志保持 `info`：
 - `debug/SnackCabinetSelfTest`（`-PsnackSelftest`）、
 - `debug/AltarSingleItemSelfTest`（`-PaltarSelftest`）、
+- `debug/BroomSoundSelfTest`（`-PbroomSelftest`）、
 - `compat/cloth/ClothConfigSelfTest`（`-PclothSelftest`）、
 - `client/TouhouLittleMaidFutoClient` 里的 `download selftest`（`-PdownloadSelftest`），
 - `client/animation/gecko/AnimationManager#DEBUG_ANIM_STATE`（常量，改成 `true` 才输出）。
