@@ -5,6 +5,8 @@
 
 [TouhouLittleMaid](https://github.com/TartaricAcid/TouhouLittleMaid) unofficial Fabric 1.18.2 port.
 
+_Now available on [Curseforge](https://www.curseforge.com/minecraft/mc-mods/touhou-little-maid-futo)._
+
 Thanks to [Sh1roCu/TouhouLittleMaid-Orihime](https://github.com/Sh1roCu/TouhouLittleMaid-Orihime).
 
 非官方 车万女仆 Fabric 1.18.2 移植，目前尽可能移植了98%的功能，尚处于测试阶段。
