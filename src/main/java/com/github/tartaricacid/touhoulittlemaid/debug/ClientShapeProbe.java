@@ -98,22 +98,24 @@ public final class ClientShapeProbe {
         int size = table instanceof Map<?, ?> map ? map.size() : -1;
         BlockState state = watchState();
         if (state == null) {
-            TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} (watch block missing)", phase, size);
+            TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} blocks={} (watch block missing)",
+                    phase, size, Registry.BLOCK.keySet().size());
             return;
         }
         int id = Block.getId(state);
         boolean inTable = table instanceof Map<?, ?> map && map.containsKey(id);
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
-            TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} stateId={} inTable={} (no level yet)",
-                    phase, size, id, inTable);
+            TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} blocks={} stateId={} state={} inTable={} (no level yet)",
+                    phase, size, Registry.BLOCK.keySet().size(), id, state, inTable);
             return;
         }
         VoxelShape shape = state.getShape(minecraft.level, BlockPos.ZERO);
         List<AABB> boxes = shape.toAabbs();
         boolean ok = boxes.size() == 1 && same(boxes.get(0), EXPECTED);
-        TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} stateId={} inTable={} shape={} ({})",
-                phase, size, id, inTable, fmt(boxes), ok ? "matches model" : "MISMATCH, expected " + fmt(List.of(EXPECTED)));
+        TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} blocks={} stateId={} state={} inTable={} shape={} ({})",
+                phase, size, Registry.BLOCK.keySet().size(), id, state, inTable, fmt(boxes),
+                ok ? "matches model" : "MISMATCH, expected " + fmt(List.of(EXPECTED)));
     }
 
     private static BlockState watchState() {

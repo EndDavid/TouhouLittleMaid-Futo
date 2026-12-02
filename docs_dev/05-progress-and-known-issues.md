@@ -389,3 +389,47 @@ public static Map<Integer, VoxelShape> getYuushyaVoxelShapes() { return yuushyaV
 | `join: ... inTable=false` | 该状态不在表里 → 走兜底 |
 服务端那条 `/tlm shapereport` 只能反映服务器，连远端时对这个问题**没有诊断价值**
 （前面几轮就是被它误导的）。
+
+### 第二轮客户端数据（2026-12-02 21:00）—— 形状数据被彻底排除
+用户在新版本（探针已含 `table size` 变化监视）里跑出的两组：
+多人服务器：
+```
+[20:59:43] [ProbeC] client shape probe: armed
+[20:59:43] [ProbeC] boot: table=0 stateId=558263 inTable=false (no level yet)
+[21:00:58] [ProbeC] table size 171026 -> 171356 at client tick 662 (inWorld=true)
+[21:00:59] [ProbeC] +100t: table=171356 stateId=558093 inTable=true shape=[0,0,0 -> 1,1,0.5] (matches model)
+```
+单人存档：
+```
+[21:00:59] [ProbeC] +100t: table=171356 stateId=558093 inTable=true shape=[0,0,0 -> 1,1,0.5] (matches model)
+[21:02:19] [ProbeC] leave: table=171356 stateId=558093 ... (matches model)
+[21:02:53] [ProbeC] join:  table=171356 stateId=558263 ... (matches model)
+[21:03:00] [ProbeC] +100t: table=171356 stateId=558263 ... (matches model)
+```
+结论一：**故障会话里客户端的 `getShape` 返回的形状是正确的**（`matches model`、`inTable=true`），
+而且两张表在单人/多人两种情况下都收敛到完全相同的 171026/171356 条。
+形状数据从此可以完全排除 —— 那条「黑框」不是由形状算出来的框。
+结论二（新的、尚未解释的异常）：**同一个方块在同一个 JVM 里出现了两个不同的状态 id**。
+| 时刻 | `side_slab_a_acacia_blindwall` 的 `facing=north,form=0` |
+| --- | --- |
+| 多人 `boot`（mod 初始化，`Registry` 刚建好） | 558263 |
+| 多人 `+100t`（进了世界） | 558093 |
+| 单人第一个世界 `+100t` | 558093 |
+| 单人第二个世界 `join` / `+100t` | 558263 |
+同一个 JVM 内、同一个方块、同一个属性组合，id 从 558263 变成 558093，差 **170**。
+而 `Block.getId` 在状态登记时就被固定，`BuiltInRegistries.BLOCK` 在 `Bootstrap` 之后冻结 ——
+按原版语义这不该发生。所以要么 `Registry.BLOCK` 被换成了另一个实例，
+要么 yuushya 的方块被**登记了两次**（`RegisterList` 被 `registerAll()` 跑了两遍），
+两次生成的 `Block`/`BlockState` 各自拿到一段 id，而 `getShape` 的逐状态缓存
+（`BlockWithClassType#voxelShapeCache`，普通 `HashMap`）也跟着分裂成两份。
+这一条如果成立，就能同时解释：同一份数据、两次查询给出两个 id；以及「先单人 vs 先多人」
+这种一进世界就分叉、之后整个 JVM 不恢复的行为。
+下一步（探针已加，待用户重跑）：日志现在会额外打印被观察状态的**原文**与
+`Registry.BLOCK.keySet().size()`：
+```
+[ProbeC] boot: table=0 blocks=<N> stateId=... state=Block{yuushya:...}[...] inTable=false
+```
+- 若 `blocks` 在 boot 与进世界之后**不同** → 方块注册表在进世界时被重建/重登记；
+- 若 `blocks` 相同而 `stateId` 不同 → 同一 `ResourceLocation` 指向了两个不同的 `Block` 实例。
+（`yuushya:side_slab_a_acacia_blindwall` 在两次会话之间也出现过 558093 与 558263 两个基址，
+说明这种分裂不是本次 JVM 独有。）
