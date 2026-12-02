@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -116,8 +117,46 @@ public final class ClientShapeProbe {
         TouhouLittleMaid.LOGGER.info("[ProbeC] {}: table={} blocks={} stateId={} state={} inTable={} shape={} ({})",
                 phase, size, Registry.BLOCK.keySet().size(), id, state, inTable, fmt(boxes),
                 ok ? "matches model" : "MISMATCH, expected " + fmt(List.of(EXPECTED)));
+        logIdentity(state);
     }
 
+    /**
+     * 把「同一份数据为什么会有两个 id」收窄成四选一。
+     *
+     * <p>原版语义下 {@code Block.getId} 就是 {@code BLOCK_STATE_REGISTRY.getId(state)}，
+     * 那张 {@code IdMapper} 是 {@code static final}，{@code BlockState} 又没有覆写
+     * {@code hashCode}/{@code equals}（均已用 javap 确认），所以同一个状态实例的 id 不可能变。
+     * 会变，就只能是下面几件事之一：</p>
+     * <ul>
+     *     <li>{@code stone} 也跟着变 → 整张 IdMapper 被重排过；</li>
+     *     <li>{@code stone} 不变、{@code blkHash} 或 {@code stateHash} 变了 → 同名方块存在两代实例；</li>
+     *     <li>哈希都不变而 id 变了 → IdMapper 的哈希桶被并发写坏；</li>
+     *     <li>{@code regSize} 在增长 → 运行期还在往 IdMapper 里加映射。</li>
+     * </ul>
+     */
+    private static void logIdentity(BlockState state) {
+        int stone = Block.getId(Blocks.STONE.defaultBlockState());
+        int regSize = -1;
+        try {
+            Object mapper = Block.class.getField("BLOCK_STATE_REGISTRY").get(null);
+            regSize = (int) mapper.getClass().getMethod("size").invoke(mapper);
+        } catch (Throwable ignored) {
+            // 反射失败就留 -1，不影响其它字段
+        }
+        Block block = state.getBlock();
+        List<BlockState> states = new ArrayList<>(block.getStateDefinition().getPossibleStates());
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (BlockState s : states) {
+            int i = Block.getId(s);
+            min = Math.min(min, i);
+            max = Math.max(max, i);
+        }
+        TouhouLittleMaid.LOGGER.info(
+                "[ProbeC]   id: stone={} regSize={} blkHash={} stateHash={} cls={} states={} idRange={}..{}",
+                stone, regSize, System.identityHashCode(block), System.identityHashCode(state),
+                block.getClass().getName(), states.size(), min, max);
+    }
     private static BlockState watchState() {
         Block block = Registry.BLOCK.get(new ResourceLocation(WATCH_BLOCK));
         if (block == null) {

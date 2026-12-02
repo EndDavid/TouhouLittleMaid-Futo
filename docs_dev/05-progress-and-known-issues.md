@@ -433,3 +433,49 @@ public static Map<Integer, VoxelShape> getYuushyaVoxelShapes() { return yuushyaV
 - 若 `blocks` 相同而 `stateId` 不同 → 同一 `ResourceLocation` 指向了两个不同的 `Block` 实例。
 （`yuushya:side_slab_a_acacia_blindwall` 在两次会话之间也出现过 558093 与 558263 两个基址，
 说明这种分裂不是本次 JVM 独有。）
+
+### 第三轮日志（21:11 那次）：`blocks` 恒定、状态原文一致，id 仍在跳
+```
+boot   blocks=16413 stateId=558263 state=Block{yuushya:side_slab_a_acacia_blindwall}[facing=north,form=0]
+join   blocks=16413 stateId=558263   （多人，table 171026）
++100t  blocks=16413 stateId=558093   （table 长到 171356）
+leave  blocks=16413 stateId=558093
+join   blocks=16413 stateId=558263   （转到单人）
++100t  blocks=16413 stateId=558263
+```
+三个字段同时成立：**方块数恒定 16413**、**状态的 `toString()` 完全一致**（即同一个
+`ResourceLocation` + 同一组属性值）、**id 却从 558263 跳到 558093 再跳回来**。
+### 为什么这不可能，以及它把范围压到了哪里
+用 javap 确认了三件事：
+```
+Block.getId(BlockState)        ->  getstatic BLOCK_STATE_REGISTRY ; IdMapper.getId(state)
+Block.BLOCK_STATE_REGISTRY     ->  public static final IdMapper<BlockState>
+IdMapper.getId(T)              ->  tToId.getInt(object)          // Object2IntOpenHashMap
+BlockState / BlockStateBase    ->  没有覆写 hashCode / equals     // 即按实例身份
+IdMapper.add(T)                ->  addMapping(object, nextId++);  // 只增不改
+```
+所以：**同一个 `BlockState` 实例的 id 是恒定值，永远不会变**。id 变了，只能是
+「拿到的不是同一个实例」。而实例来自
+`Registry.BLOCK.get(ResourceLocation).getStateDefinition().getPossibleStates()`，
+`Registry.BLOCK` 又是 `static final`。剩下的可能只有：
+1. 同名方块存在**两代 `Block` 实例**，`byKey` 里的映射在某个时刻被换成了另一代
+   （`MappedRegistry.register` 对已存在的 key 会直接覆盖）；两代的
+   `StateDefinition` 各自在 `BLOCK_STATE_REGISTRY` 里占一段 id，`getShape` 的
+   逐状态缓存（`BlockWithClassType#voxelShapeCache`）也随之分成两份；
+2. 或者 `BLOCK_STATE_REGISTRY` 本身在运行期被加了映射 / 重排。
+注意 `blocks` 恒定完全可以和 1 共存：`keySet().size()` 只数 key，两代同名方块
+在 key 层面仍然是一个 key。
+### 第四轮要量什么（探针已在 1.1.4-futo 里）
+每次报告后追加一行：
+```
+[ProbeC]   id: stone=<id> regSize=<n> blkHash=<h> stateHash=<h> cls=<类名> states=<n> idRange=<min>..<max>
+```
+判读（四条互斥）：
+| 现象 | 结论 |
+| --- | --- |
+| `stone` 也跟着变 | 整张 `IdMapper` 被重排 |
+| `stone` 不变、`blkHash` 或 `stateHash` 变 | 同名方块存在两代实例（= 假设 1 成立） |
+| 两个哈希都不变而 `stateId` 变 | `IdMapper` 的哈希桶被并发写坏 |
+| `regSize` 在增长 | 运行期还在往 `IdMapper` 里加映射 |
+`idRange`（该方块 32 个状态的最小/最大 id）能直接看出「两代」是否真的存在：
+若某次报出的区间与另一次完全不重叠，就说明是两段独立的 id 区间。
