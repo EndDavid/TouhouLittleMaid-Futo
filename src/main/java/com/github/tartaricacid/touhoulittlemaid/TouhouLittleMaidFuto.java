@@ -167,6 +167,10 @@ public final class TouhouLittleMaidFuto implements ModInitializer {
         if (Boolean.getBoolean("futo.broom.selftest")) {
             com.github.tartaricacid.touhoulittlemaid.debug.BroomSoundSelfTest.init();
         }
+        // yuushya 不完整方块指示框的临时探针（仅 -Dfuto.yuushya.probe=true，见 build.gradle 的 -PyuushyaProbe）
+        if (Boolean.getBoolean("futo.yuushya.probe")) {
+            com.github.tartaricacid.touhoulittlemaid.debug.YuushyaShapeProbe.init();
+        }
 
         TouhouLittleMaid.LOGGER.info("[Futo] Touhou Little Maid initialized.");
     }

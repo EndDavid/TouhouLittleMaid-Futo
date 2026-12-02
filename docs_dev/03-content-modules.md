@@ -3390,3 +3390,68 @@ if (onGround && !isSteppingCarefully()) {
 
 （上面那两行 `[STEPPROBE]` 是临时探针，提交前已删；它证明不只是「没累积」，
 而是真的调到了「撞石头的脚步声」。）
+
+---
+## 与 yuushya 的「指示框和模型对不上」（排查中）
+### 报告
+装了 yuushya 时，准星指向不完整方块（`side_slab_*`、`modern_lamp_1` …）会出现三种表现：
+指示框与模型错位 / 大一圈 / 差 90°；在框内点击也会作用到该方块（说明**射线检测用的就是那个框**）；
+`side_slab` 还会出现「穿越时被服务端反复拉回」。禁用本模组后症状消失。
+### 已经查清的部分
+yuushya 的**轮廓形状完全不来自模型**，是一条独立的数据链：
+```
+assets/yuushya/collision/<方块名>.json   （手写的 AABB 表，按 variant 字符串分组）
+  → CollisionFileReader.readAllFileSelf()          // mod 主入口点，只读 JSON 存进 Map<String, CollisionItem>
+  → readAllCollision()                             // SERVER_STARTED / CLIENT_STARTED 时整体铺表
+  → YuushyaBlockFactory.GLOBAL: Map<Integer, VoxelShape>   // 键是「全局方块状态 id」
+  → BlockWithClassType#getShape(state, level, pos, ctx)    // 逐 Block 的 voxelShapeCache
+```
+`getShape` 的写法是「查不到就现场补、再查不到就给整方块，然后**永久缓存**」：
+```java
+if (!cache.containsKey(state)) {
+    if (!GLOBAL.containsKey(Block.getId(state))) readCollisionToVoxelShape(cache, block, id);
+    VoxelShape shape = GLOBAL.getOrDefault(Block.getId(state), Shapes.block());  // ← 兜底是整个方块
+    cache.put(state, shape);                                                     // ← 再也不刷新
+}
+```
+所以「框子大一圈」只有一种来源：`getOrDefault` 走了兜底。而 `Block.getId` 是方块状态构造时
+拿到的固定值，表又是注册完成后才铺的，**同一个 JVM 内不可能错位**——这也是为什么它是单人存档
+（客户端和服务端同进程）却仍然表现为「两端一致地错」。
+对本仓库随包的那份 `yuushya-1.18.2-fabric-2.1.1.jar`（与整合包里那份 md5 一致，`8039f687…`）
+做了逐条核对：
+| 方块 | 模型包围盒（按 `blockstate` 的 `y` 旋转后） | 碰撞 json 的包围盒 | 一致 |
+| --- | --- | --- | --- |
+| `side_slab_acacia_planks[facing=north]` | z 0–0.5 | z 0–0.5 | ✅ |
+| `side_slab_acacia_planks[facing=east]` | x 0.5–1 | x 0.5–1 | ✅ |
+| `modern_lamp_1[facing=north]` | x 0.25–0.75, y 0.25–0.75, z 0–0.3125 | 同左 | ✅ |
+| `half_side_slab_acacia_planks[facing=*]` | z 0–0.25 / 0.75–1 | 同左 | ✅ |
+开发环境（本模组 + yuushya + Sodium/Iris/Lithium）里跑 `gradlew runServer -PwithYuushya -PyuushyaProbe`
+扫全表的结果，也说明数据是完整的：
+```
+[Probe] GLOBAL shape map size = 171026
+[Probe] yuushya blocks=4317 states=171189 missingInTable=163 negativeId=0
+[Probe] blocks with uncovered states = 5
+[Probe]   80/80 states uncovered  (yuushya:iron_hollow_stairs_1)
+[Probe]   80/80 states uncovered  (yuushya:iron_hollow_stairs_0)
+[Probe]   1/1 states uncovered  (yuushya:falling_sakura_spawner)
+[Probe]   1/1 states uncovered  (yuushya:falling_oak_spawner)
+[Probe]   1/1 states uncovered  (yuushya:falling_maple_spawner)
+```
+即：**171 189 个状态里只有 163 个没有形状数据**，而且全部集中在 `iron_hollow_stairs_*`
+（这两个方块压根没有 `collision/*.json`）和 3 个不可见的 `falling_*_spawner` 上——
+`modern_lamp_1`、`side_slab_*` 都在表里且数值正确。
+> 探针必须**先扫表、后查形状**。上一版一上来就对每个状态调 `getShape`，等于用「现场补」把缺口
+> 全填平了，打印出的永远是「看起来正确」的结果；这一点已经写进 `YuushyaShapeProbe` 的注释。
+### 还没查清的部分，与 `-PyuushyaProbe` / `/tlm shapereport`
+开发环境复现不出来，说明触发条件在整合包那 298 个模组里。为此留了两样东西：
+- `gradlew runServer -PwithYuushya -PyuushyaProbe`：整表扫描（只在开发期用，`yuushya` 的 jar 不进仓库）。
+- **`/tlm shapereport`**：常驻诊断子命令，站在方块前面执行，会把该方块的
+  `state` / 全局状态 id / `shape` / `collisionShape` / `isSolidRender`，
+  以及（装了 yuushya 时）形状表大小、该方块有没有 collision json、
+  该方块**全部状态**的 id / 是否在表里 / 形状逐条打进日志。
+判读方式：
+| 现象 | 结论 |
+| --- | --- |
+| `shape` 与模型不符 | 形状数据错，看同一方块其它状态的形状能分清「整体缺失」还是「错位一格」 |
+| `shape` 与模型一致 | 形状没错，问题在渲染侧（模型烘焙 / 渲染层），与本模组的方块逻辑无关 |
+| `hasCollisionJson=false` 或整块状态都 `inTable=false` | 走了 `Shapes.block()` 兜底，属于上文那条永久缓存路径 |

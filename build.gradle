@@ -99,6 +99,19 @@ dependencies {
         // 入口点不会被执行，玩家改用「打开配置界面」按键（默认未绑定）
         modCompileOnly files("libs/modmenu-3.2.5.jar")
         modLocalRuntime files("libs/modmenu-3.2.5.jar")
+        // ------------------------------------------------------------------ yuushya（仅在排查时加载）
+        //
+        // 用来复查「不完整方块的指示框与模型对不上」。14 MB 的 jar 不进仓库，
+        // 所以按 libs/ -> 仓库上一级 的顺序去找，找不到就静默跳过（不影响正常构建）。
+        //
+        //   gradlew runServer -PwithYuushya -PyuushyaProbe
+        if (project.hasProperty('withYuushya')) {
+                def yuushyaJar = [file('libs/yuushya-1.18.2-fabric-2.1.1.jar'),
+                                  file('../yuushya-1.18.2-fabric-2.1.1.jar')].find { it.exists() }
+                if (yuushyaJar != null) {
+                        modLocalRuntime files(yuushyaJar)
+                }
+        }
 
         // Jade 是 Fabric 1.18.2 上的 TOP 等价物（同一份 API，包名是 snownee.jade.api.*）。
         // 上游 TLM Forge 1.18.2 的 compat/jade 就是给女仆实体与神社灯加提示行。
@@ -188,7 +201,6 @@ loom {
 		}
 
 		server {
-            /*
             // 零食柜「右键开界面」的服务端自检（不需要客户端）
             // gradlew runServer -PsnackSelftest
 			if (project.hasProperty('snackSelftest')) {
@@ -202,7 +214,10 @@ loom {
 			if (project.hasProperty('broomSelftest')) {
 				vmArgs "-Dfuto.broom.selftest=true"
 			}
-             */
+                    // yuushya 不完整方块指示框的临时探针：gradlew runServer -PyuushyaProbe
+                    if (project.hasProperty('yuushyaProbe')) {
+                            vmArgs "-Dfuto.yuushya.probe=true"
+                    }
 		}
 
 	}

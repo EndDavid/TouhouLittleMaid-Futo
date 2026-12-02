@@ -9,6 +9,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.backpack.BackpackManager;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.EntityMaid;
 import com.github.tartaricacid.touhoulittlemaid.entity.passive.PickType;
 import com.github.tartaricacid.touhoulittlemaid.entity.task.TaskManager;
+import com.github.tartaricacid.touhoulittlemaid.debug.BlockShapeReport;
 import com.github.tartaricacid.touhoulittlemaid.util.ItemsUtil;
 import com.mojang.brigadier.arguments.BoolArgumentType;
 import com.mojang.brigadier.arguments.FloatArgumentType;
@@ -142,6 +143,9 @@ public final class MaidCommand {
                                                 .then(Commands.literal("min")
                                                         .then(Commands.argument("count", FloatArgumentType.floatArg(0, 5))
                                                                 .executes(MaidCommand::minPower)))))
+                                // 诊断：把准星所指方块的形状/状态打进日志（/tlm shapereport）
+                                .then(Commands.literal("shapereport")
+                                        .executes(BlockShapeReport::report))
                 ));
     }
 
