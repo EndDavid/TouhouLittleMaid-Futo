@@ -171,6 +171,14 @@ public final class TouhouLittleMaidFuto implements ModInitializer {
         if (Boolean.getBoolean("futo.yuushya.probe")) {
             com.github.tartaricacid.touhoulittlemaid.debug.YuushyaShapeProbe.init();
         }
+        // yuushya 形状自愈：方块状态 id 被别的东西改掉时重铺碰撞形状表，
+        // 否则 getShape 的「查不到就给整方块」会把轮廓永久污染成整个方块
+        // （-Dfuto.yuushya.heal=false 可关掉）
+        if (!"false".equals(System.getProperty("futo.yuushya.heal"))) {
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(
+                    server -> com.github.tartaricacid.touhoulittlemaid.compat.yuushya
+                            .YuushyaShapeHealer.tick());
+        }
 
         TouhouLittleMaid.LOGGER.info("[Futo] Touhou Little Maid initialized.");
     }

@@ -223,6 +223,10 @@ loom {
 			if (project.hasProperty('yuushyaProbe')) {
 				vmArgs "-Dfuto.yuushya.probe=true"
 			}
+			// yuushya 形状自愈的一次性自测：gradlew runServer -PwithYuushya -PyuushyaHealTest
+			if (project.hasProperty('yuushyaHealTest')) {
+				vmArgs "-Dfuto.yuushya.healtest=true"
+			}
              */
 		}
 

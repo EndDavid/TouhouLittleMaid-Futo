@@ -479,3 +479,42 @@ IdMapper.add(T)                ->  addMapping(object, nextId++);  // 只增不�
 | `regSize` 在增长 | 运行期还在往 `IdMapper` 里加映射 |
 `idRange`（该方块 32 个状态的最小/最大 id）能直接看出「两代」是否真的存在：
 若某次报出的区间与另一次完全不重叠，就说明是两段独立的 id 区间。
+
+### 处置：改成「检测到 id 漂移就自愈」（1.1.5-futo）
+既然症状的触发点就是「同一个 `BlockState` 实例的 `Block.getId` 变了」，那就把它当成**可检测
+的前置条件**去守，而不是继续猜是谁改的。新增 `compat/yuushya/YuushyaShapeHealer`：
+```
+每 40 tick 读一次 yuushya:side_slab_a_acacia_blindwall 第 0 个状态的 Block.getId
+  没变 -> 什么也不做（开销就是一次哈希查表）
+  变了 -> 1) 反射调 CollisionFileReader.readAllCollision()，按当前 id 重铺 GLOBAL
+          2) 反射清空每个 yuushya 方块的 BlockWithClassType#voxelShapeCache
+```
+为什么这样能治：`getShape` 只在 GLOBAL 里查不到时才会兜底成整方块，并且把兜底结果
+**永久**写进 `voxelShapeCache`。上面两步正好把「查不到」补回来、把被污染的缓存扔掉。
+三个反射入口都用 `javap` 对着 `yuushya-1.18.2-fabric-2.1.1.jar` 核过签名：
+```
+CollisionFileReader#readAllCollision()                    public static void
+YuushyaBlockFactory#getYuushyaVoxelShapes()               public static Map<Integer, VoxelShape>
+YuushyaBlockFactory$BlockWithClassType#voxelShapeCache    private final Map<BlockState, VoxelShape>
+```
+全部动作包在 `try/catch Throwable` 里：yuushya 缺席、类名/字段改名时只打一条 warn 然后永久停用；
+`-Dfuto.yuushya.heal=false` 可整体关掉。正常情况下一行日志都不会多出来（只有首次检查会打一条
+`yuushya shape watch armed: ...`）。
+端到端自测（`JAVA_TOOL_OPTIONS=-Dfuto.yuushya.healtest=true` 强制走一次生产路径）：
+```
+[22:06:08] [Futo] yuushya shape watch armed: state=Block{yuushya:side_slab_a_acacia_blindwall}[facing=north,form=0] id=76516 table=171026 (heal on id change)
+[22:06:26] [Futo] yuushya shapes healed (3901 blocks cleared, table now 171026, run #1)
+```
+即：`readAllCollision()` 反射调用成功、GLOBAL 仍是 171026、**3901 个方块的形状缓存被清空**。
+（这一步在开发机上要 18 秒，因为要重新解析 1144 个 collision json；它只在真出问题时才触发一次，
+不会常驻开销。）
+### 仍然没有结论的部分
+「谁把 `Block.getId` 改掉了」**依旧没有查到**。已经排除的：原版 jar 里没有任何类在启动后往
+`BLOCK_STATE_REGISTRY` 加映射（全 jar 扫过 `IdMapper.add` / `addMapping`）；
+`BlockState`/`BlockStateBase` 没有覆写 `hashCode`/`equals`；`Blocks.rebuildCache()` 只是
+`forEach` 重算缓存。整合包里唯一名字撞上的 `BLOCK_STATE_REGISTRY` 是 revelationary 自己的
+私有 `HashMap`，与本问题无关。
+自愈补丁对根因不作假设，所以无论最后查明是谁改的，它都成立。判读方式很简单：
+- 症状出现时日志里有 `yuushya shapes healed` → id 漂移确实是触发器，框子会被纠正；
+- 症状出现时**没有**这一行 → 那个黑框根本不是 `getShape` 算出来的（更可能是放置预览的渲染侧），
+  那就得按 `/tlm shapereport` 的 `shape` 一行去分流。

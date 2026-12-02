@@ -211,6 +211,13 @@ public final class TouhouLittleMaidFutoClient implements ClientModInitializer {
         // 判定方式与 3 秒容差见 ServerPresenceClient 的类注释。
         com.github.tartaricacid.touhoulittlemaid.client.event.ServerPresenceClient.init();
         // yuushya 指示框的客户端探针（仅 -Dfuto.shape.probe=true，见 build.gradle 的 -PshapeProbe）
+
+        // yuushya 形状自愈的客户端那一半：id 漂移时重铺形状表并清掉逐状态缓存
+        if (!"false".equals(System.getProperty("futo.yuushya.heal"))) {
+            net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(
+                    client -> com.github.tartaricacid.touhoulittlemaid.compat.yuushya
+                            .YuushyaShapeHealer.tick());
+        }
         if (Boolean.getBoolean("futo.shape.probe")) {
             com.github.tartaricacid.touhoulittlemaid.debug.ClientShapeProbe.init();
         }
