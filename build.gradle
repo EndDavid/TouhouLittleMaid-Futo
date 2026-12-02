@@ -201,6 +201,7 @@ loom {
 		}
 
 		server {
+            /*
             // 零食柜「右键开界面」的服务端自检（不需要客户端）
             // gradlew runServer -PsnackSelftest
 			if (project.hasProperty('snackSelftest')) {
@@ -214,10 +215,11 @@ loom {
 			if (project.hasProperty('broomSelftest')) {
 				vmArgs "-Dfuto.broom.selftest=true"
 			}
-                    // yuushya 不完整方块指示框的临时探针：gradlew runServer -PyuushyaProbe
-                    if (project.hasProperty('yuushyaProbe')) {
-                            vmArgs "-Dfuto.yuushya.probe=true"
-                    }
+            // yuushya 不完整方块指示框的探针：gradlew runServer -PwithYuushya -PyuushyaProbe
+			if (project.hasProperty('yuushyaProbe')) {
+				vmArgs "-Dfuto.yuushya.probe=true"
+			}
+             */
 		}
 
 	}
