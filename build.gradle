@@ -33,8 +33,8 @@ repositories {
 
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	// Forge 1.18.2 源码使用 official(mojmap) + parchment，这里保持 official 命名，
-	// 使上游源码几乎可以原样编译，AccessTransformer 也只需换成等价 AccessWidener。
+	// Forge 1.18.2 源码使用 official(mojmap) + parchment，这里保持 official 命名
+	// 使上游源码几乎可以原样编译，AccessTransformer 也只需换成等价 AccessWidener
 	mappings loom.officialMojangMappings()
 
 	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
@@ -43,52 +43,29 @@ dependencies {
 	// 编译期注解（Forge 侧由 Forge 提供）
 	compileOnly "com.google.code.findbugs:jsr305:3.0.2"
 
-	// Forge Config API Port：上游 TLMO 1.20.1 也用它，因此这里直接复用它提供的
+	// Forge Config API Port
 	// net.minecraftforge.common.ForgeConfigSpec
-	// 用 libs/ 下的本地 jar：离线构建可用，版本也钉死不会漂移。
-	// 注意：Loom 的 include（JiJ 打包）只接受模块坐标，不接受本地文件，
-	// 因此这两个库需要在运行时另外安装（与上游 TLMO 的做法一致，
-	// fabric.mod.json 里已用 depends 声明）。
 	modImplementation files("libs/ForgeConfigAPIPort-v3.2.4-1.18.2-Fabric.jar")
-	// Cloth Config：ForgeConfigAPIPort 的配置界面依赖它（仅客户端需要）
+	// Cloth Config: ForgeConfigAPIPort 配置界面
 	modImplementation files("libs/cloth-config-6.5.133-fabric.jar")
-	// Patchouli：可选的书籍 API，编译期依赖，运行时可选加载。
+	// Patchouli
 	modCompileOnly files("libs/Patchouli-1.18.2-71.1-FABRIC.jar")
 	modLocalRuntime files("libs/Patchouli-1.18.2-71.1-FABRIC.jar")
-	// night-config：ForgeConfigAPIPort 的配置读写依赖它。
+	// night-config: ForgeConfigAPIPort 配置读写依赖
 
 	// 展开 FCAP 的 JiJ
 	modImplementation files("libs/core-3.6.5.jar")
 	modImplementation files("libs/toml-3.6.5.jar")
 
-	// 说明：基岩版模型解析库（simplebedrockmodel）将在渲染里程碑中作为独立 Fabric 库接入，
-	// 目前尚未使用，因此暂不加入依赖，避免启动期出现缺失 jar 的警告。
-	// Fiber：Patchouli 用的配置库。Patchouli 的 Fabric 版把它作为 JiJ 内嵌在
-	// META-INF/jars/fiber-0.23.0-2.jar 里，而 Loom 不展开 files() 本地依赖的
-	// 嵌套 jar（和上面的 night-config 完全同一个坑），所以开发环境启动时会崩在
-	// 入口点阶段：
-	//   NoClassDefFoundError: io/github/fablabsmc/fablabs/api/fiber/v1/schema/type/derived/ConfigType
-	//       at vazkii.patchouli.fabric.common.FabricModInitializer.onInitialize -> FiberPatchouliConfig.setup()
-	// 该崩溃发生在窗口创建之前，Minecraft 只会弹出一个要手动关掉的崩溃对话框，
-	// 表现得很像「卡死」。解决办法同上：从 Patchouli 的 META-INF/jars 里把它解出来，
-	// 单独作为模组依赖加载（jar 自带 fabric.mod.json，mod id 为 fiber）。
-	// 我们不对 Fiber 写代码，因此只需运行期存在，用 modLocalRuntime 即可。
+	// Fiber: Patchouli 用的配置库
 	modLocalRuntime files("libs/fiber-0.23.0-2.jar")
-	// snakeyaml：AI 聊天子系统读取 available_sites.yml / 角色设定 settings/*.yml 用。
-	//
-	// 上游两份产物都自带它（Forge 1.18.2 走 JiJ 的 snakeyaml-2.4.jar，
-	// TLMO 1.20.1 则把类重定位到 touhoulittlemaid.libs.org.yaml.snakeyaml）。
-	// 这里直接从上游 Forge jar 的 META-INF/jarjar 里解出来放进 libs/，
-	// 与 night-config 的做法一致：离线可用、版本钉死。
-	// 它不是一个 mod（没有 fabric.mod.json），所以用 implementation 而不是 modImplementation。
-	// 注意：implementation 只把它们放进开发环境的 runtimeClasspath，**不会**进产物 jar ——
-	// 真正让它们进 jar 的是本文件末尾 jar { from(zipTree(...)) } 那三段。
+	// snakeyaml：AI 聊天子系统读取 available_sites.yml / 角色设定 settings/*.yml 用
 	implementation files("libs/snakeyaml-2.4.jar")
-	// concentus：纯 Java 的 Opus 解码器（上游 Forge 版通过 JiJ 内嵌 1.0.2）。
-	// vorbis-java-core：拆 ogg 容器，负责把 opus 的音频包一个个喂给 concentus。
-	// 两者都是 TTS 播放链路（ai/service/tts + client/sound）的硬依赖，
-	// 同样从上游 Forge jar 的 META-INF/jarjar 里解出来放进 libs/，离线可用。
-	// 它们不是 mod（没有 fabric.mod.json），因此用 implementation。
+	// concentus：纯 Java 的 Opus 解码器（上游 Forge 版通过 JiJ 内嵌 1.0.2）
+	// vorbis-java-core：拆 ogg 容器，负责把 opus 的音频包一个个喂给 concentus
+	// 两者都是 TTS 播放链路（ai/service/tts + client/sound）的硬依赖
+	// 同样从上游 Forge jar 的 META-INF/jarjar 里解出来放进 libs/，离线可用
+	// 它们不是 mod（没有 fabric.mod.json），因此用 implementation
 	implementation files("libs/concentus-1.0.2.jar")
 	implementation files("libs/vorbis-java-core-0.8.jar")
         // ------------------------------------------------------------------ 可选联动（REI）
@@ -117,14 +94,12 @@ dependencies {
         // ------------------------------------------------------------------ 可选联动（ModMenu）
         //
         // 上游 1.20.1 Fabric 版把「模组列表里的配置齿轮」交给 ModMenu 的
-        // `modmenu` 入口点。这里同样如此：只在编译期与开发运行期需要 ModMenu，
-        // 正式产物的 fabric.mod.json 里**不写** depends —— 没装 ModMenu 时
-        // 入口点不会被执行，玩家改用「打开配置界面」按键（默认未绑定）。
+        // `modmenu` 入口点。这里同样如此：只在编译期与开发运行期需要 ModMenu
+        // 没装 ModMenu 时
+        // 入口点不会被执行，玩家改用「打开配置界面」按键（默认未绑定）
         modCompileOnly files("libs/modmenu-3.2.5.jar")
         modLocalRuntime files("libs/modmenu-3.2.5.jar")
 
-        // ------------------------------------------------------------------ 可选联动（Jade）
-        //
         // Jade 是 Fabric 1.18.2 上的 TOP 等价物（同一份 API，包名是 snownee.jade.api.*）。
         // 上游 TLM Forge 1.18.2 的 compat/jade 就是给女仆实体与神社灯加提示行。
         //
@@ -142,8 +117,6 @@ dependencies {
         // 启动日志里应出现 "[Jade] Registered maid / shrine lamp tooltip providers"。
         modLocalRuntime files("libs/Jade-1.18.2-fabric-5.100.0.jar")
 
-        // ------------------------------------------------------------------ 可选联动（IPN）
-        //
         // Inventory Profiles Next：上游 compat/ipn 干两件事 ——
         //   1) 在三个配置页签的界面类上写 @IPNGuiHint，让 IPN 把排序按钮摆出来；
         //   2) 在主界面右外侧垫一块 17x48 底板（compat/ipn/SortButtonScreen）。
@@ -151,16 +124,12 @@ dependencies {
         // 第 1 件只需要 IPN 的<b>注解类型</b>在编译期可见，所以是纯 compileOnly。
         // 运行期即使没装 IPN 也完全安全：注解是 RUNTIME 保留的数据，没人读它就是死的。
         //
-        // 【绝不写 modLocalRuntime】IPN 的 fabric.mod.json 硬依赖
-        // fabric-language-kotlin 与 libipn，这两个前置不在 libs/ 里；
-        // 强行带进开发环境只会让 runClient 在加载阶段就报缺依赖。
-        // 因此本联动的验证只能到「注解进得了 class 文件 + 缺 IPN 时不报错」这一层。
+        // 不写 IPN 硬依赖
         modCompileOnly files("libs/InventoryProfilesNext-fabric-1.18.2-1.10.20.jar")
 
         // 农夫乐事
-        //
-        // 上游 compat/farmersdelight 只做一件事：让女仆能「偷吃」派（PieBlock）与盛宴（FeastBlock）。
-        // 想验「装了农夫乐事」那条分支时加 -PfarmersDelightRuntime。
+        // 上游 compat/farmersdelight 让女仆能「偷吃」派（PieBlock）与盛宴（FeastBlock）
+        // -PfarmersDelightRuntime。
         modCompileOnly files("libs/farmers-delight-fabric-1.18.2-1.2.5.hotfix.jar")
 
         if (project.hasProperty('farmersDelightRuntime')) {
@@ -204,6 +173,7 @@ loom {
 			if (project.hasProperty('joinServer')) {
 				programArgs "--server", "127.0.0.1", "--port", "25565"
 			}
+            /*
 			// 配置界面自检
 			// gradlew runClient -PclothSelftest
 			if (project.hasProperty('clothSelftest')) {
@@ -214,12 +184,13 @@ loom {
 			if (project.hasProperty('downloadSelftest')) {
 				vmArgs "-Dfuto.download.selftest=true"
 			}
-
+             */
 		}
 
-		// 零食柜「右键开界面」的服务端自检（不需要客户端）
-		// gradlew runServer -PsnackSelftest
 		server {
+            /*
+            // 零食柜「右键开界面」的服务端自检（不需要客户端）
+            // gradlew runServer -PsnackSelftest
 			if (project.hasProperty('snackSelftest')) {
 				vmArgs "-Dfuto.snack.selftest=true"
 			}
@@ -231,7 +202,9 @@ loom {
 			if (project.hasProperty('broomSelftest')) {
 				vmArgs "-Dfuto.broom.selftest=true"
 			}
+             */
 		}
+
 	}
 }
 
