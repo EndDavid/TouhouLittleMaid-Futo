@@ -325,3 +325,67 @@ HandItems: [{id: "minecraft:stone_sword", ...}, {id: "minecraft:fishing_rod", ta
   `@Invoker("breakItem") void futo$breakItem(ItemStack stack);` ——
   `futo$` 前缀是必须的（invoker 会在目标类里生成同名方法）。
   目标方法带 `@Environment(CLIENT)` 时，mixin 必须放在 `client` 块里。
+---
+## yuushya 指示框：客户端侧实测与当前结论（2026-12-02）
+### 复现规律（用户实测，A/B 明确）
+- 客户端启动 → **先**进单人存档：正常。
+- 客户端启动 → **先**进多人世界：出问题；之后回到单人存档**仍然**有问题。
+- 重启客户端 → 先单人：正常；再从单人进多人：正常。
+即「本次 JVM 里第一个世界是远端」才会坏，且坏掉后在同一 JVM 内不恢复。
+### 客户端侧实测：表是完整的，而且早于任何世界
+加了一个客户端探针（`debug/ClientShapeProbe`，`-Dfuto.shape.probe=true`，见 build.gradle 的
+`-PshapeProbe`），在标题画面启动、**一个世界都不进**，只观察 yuushya 那张
+「全局方块状态 id → 形状」表 `YuushyaBlockFactory.getYuushyaVoxelShapes()` 的大小：
+```
+[20:30:38] [ProbeC] client shape probe: armed
+[20:30:38] [ProbeC] boot: table=0 stateId=76516 inTable=false (no level yet)
+[20:30:54] [ProbeC] table size -1 -> 171026 at client tick 1 (inWorld=false)
+```
+- `boot`（mod 初始化时）表是 **0 条**、`inTable=false`；
+- **客户端第一个 tick 之前**（`inWorld=false`，还在标题画面）就已经是 **171026 条**；
+- 与开发环境整表扫描得到的 171026 完全一致。
+也就是说：`YuushyaClient` 注册的 `ClientLifecycleEvent.CLIENT_STARTED -> readAllCollision()`
+在客户端**确实执行了**，而且**在任何世界加载之前**就把表填满了。填充耗时约 16 秒
+（`20:30:38 → 20:30:54`，171 189 个状态）。
+### 这条数据否定了什么
+之前我推测「客户端表没填 → `getShape` 走 `Shapes.block()` 兜底并永久缓存 → 连远端时被永久写坏」。
+上面这组数据**直接否定了它**：客户端表在世界之前就是完整的，兜底路径根本没有机会被触发。
+再加上前一轮已经排除的（见 `03-content-modules.md` 的对应小节）：整合包里
+`table=171026`、`collisionKeys=4312`、`inTable=true`、四朝向形状与模型逐条吻合、
+`hasCollisionJson=true`、状态 id 连续 —— **两侧的形状数据都没有任何一处是错的**。
+### 本模组在客户端 JOIN 时到底做了什么
+`grep` 全仓库，客户端只在两处挂了 `ClientPlayConnectionEvents`：
+| 类 | JOIN 时做的事 |
+| --- | --- |
+| `PlayerLoggedInNotice` | 会话首次进服且未装帕秋莉时，往聊天栏发一条提示 |
+| `ServerPresenceClient` | 把 `ServerPresence.absent` 复位，然后最多观察 60 tick 的 `canSend` |
+两者都不读不写方块 / 方块状态 / `VoxelShape` / 注册表 / 资源管理器，也不发起资源重载。
+本模组的 12 个 mixin 里唯一与「方块碰撞」沾边的是 `EntityBroomPhysicalBoxMixin`，
+它只对 `EntityBroom` 生效（其它实体原样返回 `getBoundingBox()`）。
+所以：**至今没有任何一条证据能把症状归因到本模组的代码路径**，但也不能据此宣布
+「与本模组无关」——用户的 A/B（禁用本模组即恢复）仍是硬事实，两者目前无法统一。
+### yuushya 自身查到的一个真缺陷（数据竞争）
+```java
+private static final Map<Integer, VoxelShape> yuushyaVoxelShapes = new HashMap<>();
+public static Map<Integer, VoxelShape> getYuushyaVoxelShapes() { return yuushyaVoxelShapes; }
+```
+- 这张表在客户端启动时被 **写入 171 026 次**（`readAllCollision()`，耗时约 16 秒）；
+- 读取方 `BlockWithClassType#getShape` 会被**任意线程**调用（区块构建、碰撞检测、射线检测）；
+- 而它是**普通 `HashMap`**，写入期间发生扩容时，并发读可能读到错位元素、甚至死循环。
+这是「偶发、且取决于时序」的典型来源，与「第一次进哪里」这种时序相关性吻合；
+但它无法解释「坏掉后整个 JVM 内不恢复」——`HashMap` 的读取错误不会持久化。
+因此这条只作为**候选机制**记录，不作为结论。
+全仓库搜索确认 yuushya 只通过 `getYuushyaVoxelShapes()` 访问该表（字段是 private，
+`block/YuushyaBlockFactory.java` 里只有 2 处引用：声明与 getter），
+所以若要修，从这一侧替换成并发安全容器是唯一且最小的着力点。
+**没有实施**：跨模组 mixin 在 yuushya 缺席/升级时会直接崩，需要用户确认后再做。
+### 症状复现时怎么取值
+在客户端 JVM 参数里加 `-Dfuto.shape.probe=true`（HMCL：实例设置 → 高级 → JVM 参数），
+复现后看 `logs/latest.log` 里的 `[ProbeC]`：
+| 日志 | 含义 |
+| --- | --- |
+| `join: ... shape=[0,0,0 -> 1,1,0.5] (matches model)` | 形状正确 → 问题在渲染侧 |
+| `join: ... shape=[0,0,0 -> 1,1,1] (MISMATCH ...)` | 客户端形状被写坏 → 表/缓存路径 |
+| `join: ... inTable=false` | 该状态不在表里 → 走兜底 |
+服务端那条 `/tlm shapereport` 只能反映服务器，连远端时对这个问题**没有诊断价值**
+（前面几轮就是被它误导的）。
