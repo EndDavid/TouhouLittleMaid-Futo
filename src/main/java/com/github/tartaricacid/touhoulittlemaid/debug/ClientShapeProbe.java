@@ -1,6 +1,7 @@
 package com.github.tartaricacid.touhoulittlemaid.debug;
 
 import com.github.tartaricacid.touhoulittlemaid.TouhouLittleMaid;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -8,6 +9,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.IdMapper;
 import net.minecraft.core.Registry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
@@ -16,6 +18,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -124,26 +128,61 @@ public final class ClientShapeProbe {
      * 把「同一份数据为什么会有两个 id」收窄成四选一。
      *
      * <p>原版语义下 {@code Block.getId} 就是 {@code BLOCK_STATE_REGISTRY.getId(state)}，
-     * 那张 {@code IdMapper} 是 {@code static final}，{@code BlockState} 又没有覆写
-     * {@code hashCode}/{@code equals}（均已用 javap 确认），所以同一个状态实例的 id 不可能变。
-     * 会变，就只能是下面几件事之一：</p>
+     * {@code IdMapper} 用 {@code Util.identityStrategy()}（{@code System.identityHashCode} + {@code ==}）
+     * 做键，{@code tToId} 是一张 open-addressing 表。所以<b>同一个状态实例的 id 本来不可能变</b>。
+     * 下面这些字段就是用来判定「到底是哪一条前提被打破了」：</p>
      * <ul>
-     *     <li>{@code stone} 也跟着变 → 整张 IdMapper 被重排过；</li>
-     *     <li>{@code stone} 不变、{@code blkHash} 或 {@code stateHash} 变了 → 同名方块存在两代实例；</li>
-     *     <li>哈希都不变而 id 变了 → IdMapper 的哈希桶被并发写坏；</li>
-     *     <li>{@code regSize} 在增长 → 运行期还在往 IdMapper 里加映射。</li>
+     *     <li>{@code idA != idB} —— 同一时刻连读两次就不同：那张 open-addressing 表正在被
+     *         另一个线程写（{@code Object2IntOpenCustomHashMap} <b>不是</b>线程安全的）；</li>
+     *     <li>{@code nextId} 在涨 —— 运行期还有人在往 IdMapper 里 add 新的状态；</li>
+     *     <li>{@code slots > 1} —— {@code idToT} 里同一个状态占了多个槽位，即有人对同一个
+     *         状态重复调用过 public 的 {@code IdMapper#addMapping(state, otherId)}；</li>
+     *     <li>{@code direct != idA} —— {@code Block.getId} 与直接查表结果不一致；</li>
+     *     <li>{@code stone} 跟着变 —— 整张表被重排过。</li>
      * </ul>
+     *
+     * <p>注意：不要按名字反射 {@code Block.BLOCK_STATE_REGISTRY}。正式环境里它被 remap 成
+     * intermediary 名，{@code getField("BLOCK_STATE_REGISTRY")} 会抛 {@code NoSuchFieldException}
+     * —— 上一版探针的 {@code regSize} 恒为 {@code -1} 就是这个原因，那是<b>无效读数</b>，
+     * 不能拿来下「注册表大小没变」的结论。这里改成按<b>字段类型</b>匹配，remap 前后都成立。</p>
      */
     private static void logIdentity(BlockState state) {
         int stone = Block.getId(Blocks.STONE.defaultBlockState());
-        int regSize = -1;
-        try {
-            Object mapper = Block.class.getField("BLOCK_STATE_REGISTRY").get(null);
-            regSize = (int) mapper.getClass().getMethod("size").invoke(mapper);
-        } catch (Throwable ignored) {
-            // 反射失败就留 -1，不影响其它字段
-        }
+        int idA = Block.getId(state);
+        int idB = Block.getId(state);
         Block block = state.getBlock();
+
+        Object mapper = blockStateRegistry();
+        int nextId = -1;
+        int tSize = -1;
+        int iSize = -1;
+        int direct = Integer.MIN_VALUE;
+        int slots = -1;
+        if (mapper != null) {
+            for (Field f : mapper.getClass().getDeclaredFields()) {
+                try {
+                    f.setAccessible(true);
+                    Object value = f.get(mapper);
+                    if (f.getType() == int.class) {
+                        nextId = (Integer) value;
+                    } else if (value instanceof Object2IntMap<?> t2i) {
+                        tSize = t2i.size();
+                        direct = t2i.getInt(state);
+                    } else if (value instanceof List<?> i2t) {
+                        iSize = i2t.size();
+                        int count = 0;
+                        for (int i = 0; i < i2t.size(); i++) {
+                            if (i2t.get(i) == state) {
+                                count++;
+                            }
+                        }
+                        slots = count;
+                    }
+                } catch (Throwable ignored) {
+                    // 单个字段读失败不影响其它字段
+                }
+            }
+        }
         List<BlockState> states = new ArrayList<>(block.getStateDefinition().getPossibleStates());
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
@@ -153,10 +192,33 @@ public final class ClientShapeProbe {
             max = Math.max(max, i);
         }
         TouhouLittleMaid.LOGGER.info(
-                "[ProbeC]   id: stone={} regSize={} blkHash={} stateHash={} cls={} states={} idRange={}..{}",
-                stone, regSize, System.identityHashCode(block), System.identityHashCode(state),
+                "[ProbeC]   id: stone={} idA={} idB={} blockId={} mapperHash={} nextId={} tToId={} idToT={} direct={} slots={} blkHash={} stateHash={} cls={} states={} idRange={}..{}",
+                stone, idA, idB, Registry.BLOCK.getId(block),
+                mapper == null ? 0 : System.identityHashCode(mapper),
+                nextId, tSize, iSize, direct, slots,
+                System.identityHashCode(block), System.identityHashCode(state),
                 block.getClass().getName(), states.size(), min, max);
     }
+
+    /**
+     * 反射取 {@code Block.BLOCK_STATE_REGISTRY}，按<b>字段类型</b>而不是名字匹配，
+     * 以避开开发环境（named）与正式环境（intermediary）之间的字段名差异。
+     */
+    private static Object blockStateRegistry() {
+        for (Field f : Block.class.getDeclaredFields()) {
+            if (!Modifier.isStatic(f.getModifiers()) || !IdMapper.class.isAssignableFrom(f.getType())) {
+                continue;
+            }
+            try {
+                f.setAccessible(true);
+                return f.get(null);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static BlockState watchState() {
         Block block = Registry.BLOCK.get(new ResourceLocation(WATCH_BLOCK));
         if (block == null) {
