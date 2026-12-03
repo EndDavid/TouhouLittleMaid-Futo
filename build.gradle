@@ -219,14 +219,11 @@ loom {
 			if (project.hasProperty('broomSelftest')) {
 				vmArgs "-Dfuto.broom.selftest=true"
 			}
-            // yuushya 不完整方块指示框的探针：gradlew runServer -PwithYuushya -PyuushyaProbe
-			if (project.hasProperty('yuushyaProbe')) {
-				vmArgs "-Dfuto.yuushya.probe=true"
+			// 载具黑名单标签是否真的被数据包加载：gradlew runServer -PvehicleTagSelftest
+			if (project.hasProperty('vehicleTagSelftest')) {
+				vmArgs "-Dfuto.vehicle.tag.selftest=true"
 			}
-			// yuushya 形状自愈的一次性自测：gradlew runServer -PwithYuushya -PyuushyaHealTest
-			if (project.hasProperty('yuushyaHealTest')) {
-				vmArgs "-Dfuto.yuushya.healtest=true"
-			}
+
              */
 		}
 

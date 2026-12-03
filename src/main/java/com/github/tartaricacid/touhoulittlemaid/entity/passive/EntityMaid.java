@@ -16,6 +16,7 @@ import com.github.tartaricacid.touhoulittlemaid.entity.info.ModelDisplayNames;
 import com.github.tartaricacid.touhoulittlemaid.entity.task.TaskIdle;
 import com.github.tartaricacid.touhoulittlemaid.entity.task.TaskManager;
 import com.github.tartaricacid.touhoulittlemaid.init.InitSounds;
+import com.github.tartaricacid.touhoulittlemaid.init.InitTags;
 import com.github.tartaricacid.touhoulittlemaid.init.InitTrigger;
 import com.mojang.serialization.Dynamic;
 import net.minecraft.world.DifficultyInstance;
@@ -2681,13 +2682,13 @@ public class EntityMaid extends TamableAnimal implements IMaid,
     }
 
     /**
-     * 乘客每一 tick 的朝向同步，逐字照抄上游 {@code EntityMaid#rideTick}（1.18.2 第 516–524 行）：
+     * 乘客每一 tick 的朝向同步，照上游 {@code EntityMaid#rideTick}（1.20 分支 1.5.3 的形态）：
      *
      * <pre>
      * public void rideTick() {
      *     super.rideTick();
-     *     if (this.getVehicle() != null) {
-     *         Entity vehicle = this.getVehicle();
+     *     Entity vehicle = this.getVehicle();
+     *     if (vehicle != null &amp;&amp; !vehicle.getType().is(TagEntity.MAID_VEHICLE_ROTATE_BLOCKLIST)) {
      *         this.setYHeadRot(vehicle.getYRot());
      *         this.setYBodyRot(vehicle.getYRot());
      *     }
@@ -2706,6 +2707,17 @@ public class EntityMaid extends TamableAnimal implements IMaid,
      * 抱起那一刻。所以在 {@link #tick()} 里再算一遍作为兜底：两端结果完全一致，
      * 不需要任何额外网络包。</p>
      *
+     * <h2>为什么要有载具黑名单</h2>
+     *
+     * <p>不是所有载具的 {@code getYRot()} 都等于玩家看到的朝向。机械动力（Create）的列车车厢
+     * 就是反例：实际姿态由 {@code ContraptionRotationState} 决定，实体自身的 yRot 会随轨道曲率
+     * 和车厢插值来回跳，每 tick 强行覆盖的结果是女仆 360° 乱转（上游 issue #546）。</p>
+     *
+     * <p>上游 1.3.0 为此引入 {@code maid_vehicle_rotate_blocklist} 标签先挡掉
+     * {@code create:carriage_contraption}，1.5.1 又补了 {@code create:seat}
+     * —— 后者是「女仆坐在机械动力坐垫上不随整体结构朝向旋转」的那条。
+     * 这里照搬最终形态，两个 id 都在同一份 json 里。</p>
+     *
      * <h2>为什么绝不能在这里调 setOldPosAndRot()</h2>
      *
      * <p>理由就是上一段：{@code tickPassenger} 已经替我们调过了。渲染器画的是
@@ -2721,8 +2733,10 @@ public class EntityMaid extends TamableAnimal implements IMaid,
 
     public void rideTick() {
         super.rideTick();
-        if (this.getVehicle() != null) {
-            Entity vehicle = this.getVehicle();
+        Entity vehicle = this.getVehicle();
+        // 黑名单里的载具（机械动力的列车车厢 / 坐垫）不跟随其 yRot，
+        // 否则女仆会 360° 乱转 —— 见上方注释与 InitTags 的说明
+        if (vehicle != null && !vehicle.getType().is(InitTags.MAID_VEHICLE_ROTATE_BLOCKLIST)) {
             this.setYHeadRot(vehicle.getYRot());
             this.setYBodyRot(vehicle.getYRot());
         }
