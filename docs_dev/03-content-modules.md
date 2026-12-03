@@ -3458,10 +3458,23 @@ if (!cache.containsKey(state)) {
 
 ### 处置
 
-换掉实例里的旧 jar 并重启后症状消失。**没有**找到能把症状归因到本模组的代码路径 ——
-本模组既不读也不写 yuushya 的任何数据，也不碰 `getShape` / `getCollisionShape` /
-`renderHitOutline`，唯一相关的 mixin 是 `EntityBroomPhysicalBoxMixin`（只对扫帚生效）。
-因此这里只记录「形状链无罪」这一条结论，不编造成因。
+分两步：先把「形状数据」这条路排除干净，再守住真正的触发点。
+
+1. **形状数据无罪**：`collisionKeys=4312`、`table=171026`、目标方块 32 个状态全部 `inTable=true`、
+   `shape` 与模型完全一致。整合包里的 yuushya jar 与仓库外那份 md5 相同（`8039f687…`）；
+   存档是单人整合服务器 `ServerLevel[creators]`，客户端与服务端共用同一张静态表。
+2. **真正的触发点是 `Block.getId(BlockState)` 会在运行期变**（实测 558263 ↔ 558093，差 170，
+   同一个 `BlockState` 实例、`toString()` 逐字相同）。而 yuushya 的 `getShape` 用这个 id 去查
+   `YuushyaBlockFactory.GLOBAL`，查不到就**兜底成整方块并永久缓存** —— 这才是「大一圈、错位、
+   只在大框内能点到、穿越被拉回」的来源。用户侧的 A/B（禁用本模组症状消失）说明本模组的存在
+   与否影响到了这个 id 的取值，但**具体是谁改的仍未查明**（已排除原版任何启动后写
+   `BLOCK_STATE_REGISTRY` 的路径，见 `docs_dev/05`）。
+
+因此本模组现在**确实会写 yuushya 的数据**：`compat/yuushya/YuushyaShapeHealer` 在检测到 id
+漂移时把 GLOBAL 的键按当前 id 重贴一遍，并把形状索引灌进 `BlockWithClassType#voxelShapeCache`
+（键是 `BlockState`，与 id 无关；灌完之后 `getShape` 连 id 都不再读）。它不碰 `getShape` /
+`getCollisionShape` / `renderHitOutline`，也不改任何碰撞数据，只修正「id → 形状」这条索引。
+yuushya 缺席时整块逻辑不启用，单次修复实测 47 ms（旧做法要 15818 ms，见 `docs_dev/05`）。
 
 ### 复发时怎么查
 

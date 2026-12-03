@@ -421,7 +421,7 @@ public static Map<Integer, VoxelShape> getYuushyaVoxelShapes() { return yuushyaV
 按原版语义这不该发生。所以要么 `Registry.BLOCK` 被换成了另一个实例，
 要么 yuushya 的方块被**登记了两次**（`RegisterList` 被 `registerAll()` 跑了两遍），
 两次生成的 `Block`/`BlockState` 各自拿到一段 id，而 `getShape` 的逐状态缓存
-（`BlockWithClassType#voxelShapeCache`，普通 `HashMap`）也跟着分裂成两份。
+（`BlockWithClassType#voxelShapeCache`）也跟着分裂成两份。
 这一条如果成立，就能同时解释：同一份数据、两次查询给出两个 id；以及「先单人 vs 先多人」
 这种一进世界就分叉、之后整个 JVM 不恢复的行为。
 下一步（探针已加，待用户重跑）：日志现在会额外打印被观察状态的**原文**与
@@ -506,15 +506,57 @@ YuushyaBlockFactory$BlockWithClassType#voxelShapeCache    private final Map<Bloc
 [22:06:26] [Futo] yuushya shapes healed (3901 blocks cleared, table now 171026, run #1)
 ```
 即：`readAllCollision()` 反射调用成功、GLOBAL 仍是 171026、**3901 个方块的形状缓存被清空**。
-（这一步在开发机上要 18 秒，因为要重新解析 1144 个 collision json；它只在真出问题时才触发一次，
-不会常驻开销。）
-### 仍然没有结论的部分
-「谁把 `Block.getId` 改掉了」**依旧没有查到**。已经排除的：原版 jar 里没有任何类在启动后往
-`BLOCK_STATE_REGISTRY` 加映射（全 jar 扫过 `IdMapper.add` / `addMapping`）；
-`BlockState`/`BlockStateBase` 没有覆写 `hashCode`/`equals`；`Blocks.rebuildCache()` 只是
-`forEach` 重算缓存。整合包里唯一名字撞上的 `BLOCK_STATE_REGISTRY` 是 revelationary 自己的
-私有 `HashMap`，与本问题无关。
-自愈补丁对根因不作假设，所以无论最后查明是谁改的，它都成立。判读方式很简单：
-- 症状出现时日志里有 `yuushya shapes healed` → id 漂移确实是触发器，框子会被纠正；
-- 症状出现时**没有**这一行 → 那个黑框根本不是 `getShape` 算出来的（更可能是放置预览的渲染侧），
-  那就得按 `/tlm shapereport` 的 `shape` 一行去分流。
+这一步的耗时见下一节 —— 它正是「每次修复都要卡十几秒」的来源。
+
+### 1.1.6-futo：15 秒换成 47 毫秒
+
+现场反馈：「修是修好了，但每次触发修复都会卡很久」。A/B 实测把它量化了：
+
+| 路径 | 单次耗时 |
+| --- | --- |
+| `readAllCollision()`（1.1.5 的修法） | **15818 ms** |
+| 换键 + 保留缓存（1.1.6） | **47 ms** |
+
+`readAllCollision()` 的字节码是 `collisionMap.forEach(this::readCollisionToVoxelShape(String))`，
+而后者对每个模型做一次 `getBlockStateFromVariantString` + `getVoxelShape`，再把结果写进
+171026 个状态 —— 也就是**把已经算好的形状全部重算一遍**。可形状一件都没变，
+变掉的只是 GLOBAL 的**键**（`Block.getId` 漂了）。
+
+所以改成「起步抄索引 + 之后只换键」：
+
+```
+GLOBAL 铺好后的第一次检查：
+  ① 按当时的 id 从 GLOBAL 抄一份「模型 -> (状态列表, 形状)」索引（形状只引用，不重算）
+  ② 把索引直接灌进每个方块的 voxelShapeCache —— 键是 BlockState，与 id 无关
+     => 之后 getShape 直接命中缓存，连 Block.getId 都走不到
+检测到 id 漂移：
+  快路：按当前 id 重贴 GLOBAL 的键（先原地覆盖、再删旧键，不重算任何形状）
+  慢路：只有索引不可信时才退回 readAllCollision()，跑完重建索引并再灌一次
+```
+
+开发服务端实测（同一台机器、同一份整合包）：
+
+```
+[Futo] yuushya shape index built: models=163026 indexed=163026 missed=0 variantErrors=0 sampled=1831 mismatched=0 trusted=true (501 ms)
+[Futo] yuushya shape caches pre-filled: 156890 states in 3901 blocks (39 ms)
+[Futo] yuushya shapes healed (fast path: 171026 keys re-labelled in 47 ms, per-block caches kept, table now 171026, run #1)
+```
+
+A/B（`-Dfuto.yuushya.heal.fast=false` 强制慢路）：
+
+```
+[Futo] yuushya shapes healed (slow path: readAllCollision 15818 ms, 3901 caches cleared in 4 ms, reindexed+installed 0 states in 475 ms, table now 171026, run #1)
+```
+
+两条结论：
+
+- 15 秒**确实全在 `readAllCollision()` 里**（清理 3901 个缓存只要 4 ms）；
+- 快路 47 ms，而且索引灌完之后「id 漂移」对轮廓已经不再有任何影响 ——
+  所以后续再漂也不会再花这 47 ms 以外的时间。
+
+`indexTrusted` 不是凭空的：建索引时每 `89` 个模型抽一个，用 yuushya 自己的
+`getVoxelShape(Model)` 重算一遍并比对 `toAabbs()`（本次 `sampled=1831 mismatched=0`）。
+抽样对不上（说明 GLOBAL 当时已被污染）就退回慢路。`installed=true` 之后
+`getShape` 命中缓存，`containsKey(getId(state))` 那条分支也就永远不会再走。
+
+`-Dfuto.yuushya.heal.fast=false` 可以强制退回慢路做 A/B；其余开关不变。
