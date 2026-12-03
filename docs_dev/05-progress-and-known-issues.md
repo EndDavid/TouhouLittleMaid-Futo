@@ -560,3 +560,61 @@ A/B（`-Dfuto.yuushya.heal.fast=false` 强制慢路）：
 `getShape` 命中缓存，`containsKey(getId(state))` 那条分支也就永远不会再走。
 
 `-Dfuto.yuushya.heal.fast=false` 可以强制退回慢路做 A/B；其余开关不变。
+
+---
+## 女仆当机械动力列车驾驶员时 360 度乱转（1.1.8-futo）
+上游 issue #546（1.19.2，1.3.0 修复）就是这个问题，
+1.5.1 又补了「坐在机械动力坐垫上不随整体结构朝向旋转」。
+1.20 分支的最终形态是一个数据包标签 + `rideTick` 里的一个判定：
+```java
+public void rideTick() {
+    super.rideTick();
+    Entity vehicle = this.getVehicle();
+    if (vehicle != null && !vehicle.getType().is(TagEntity.MAID_VEHICLE_ROTATE_BLOCKLIST)) {
+        this.setYHeadRot(vehicle.getYRot());
+        this.setYBodyRot(vehicle.getYRot());
+    }
+}
+```
+标签 `touhou_little_maid:maid_vehicle_rotate_blocklist` 内容（1.3.0 只有第一条，
+1.5.1 加了第二条，两条都是 `required: false`）：
+```json
+{ "replace": false, "values": [
+    { "id": "create:carriage_contraption", "required": false },
+    { "id": "create:seat",                "required": false }
+] }
+```
+本移植版此前是修复前的版本：一律把朝向设成 `vehicle.getYRot()`。
+问题在于 Create 列车车厢的实际姿态由
+`ContraptionRotationState` 决定，实体自身 `yRot` 会随轨道曲率与车厢插值
+来回跳，每 tick 强行覆盖就表现为 360 度旋转。
+### 加上黑名单后为什么不会「完全不转」
+javap 1.18.2 的 `create-fabric-0.5.1-c` 确认：
+`AbstractContraptionEntity#positionRider` 与 `SeatEntity#positionRider`
+**都只摆位置、不碰朝向**。所以把这些载具排除后，女仆保持自身
+既有朝向 —— 这正是上游两版的行为。两个实体 id 也在 Create 的
+`AllEntityTypes` 里核实存在。
+### 怎么验证的
+标签是**数据**不是代码：路径写错（`tags/entity_types/` 少个 s）、
+命名空间写错、JSON 结构不对，**都会静默失效** —— 运行时
+`getTag(tag)` 只会返回空集合，表现就是「女仆照样乱转而日志里什么都没有」。
+这类错误编译期查不出来，只能真的起一次游戏去问注册表。
+因此新增 `debug/VehicleTagSelfTest`（`-Dfuto.vehicle.tag.selftest=true`），
+开服后 `SERVER_STARTED` 打一行并停服：
+```
+[Futo] vehicle tag selftest: tagRegistered=true members=0
+       positiveControl(SKELETON in SKELETONS)=true
+       create:carriage_contraption=false create:seat=false -> ok
+```
+- `tagRegistered=true`：JSON 被解析并绑定了；
+- `members=0`：开发环境没装 Create，`required:false` 的条目被跳过（符合预期）；
+- `positiveControl=true`：阳性对照，证明标签查询链路本身正常
+  （否则阴性结论也不可信）。
+1.18.2 没有 `EntityTypeTags.SENSITIVE_TO_SMITE`，阳性对照改用
+`EntityType.SKELETON.is(SKELETONS)`；`Registry#getTag` 返回的是
+`Optional&lt;HolderSet.Named&gt;`，不是 Set，取大小要走 `HolderSet::size`。
+### 部署时的一个坑
+新旧两个版本的 jar 同时在 `mods/` 里会让 Fabric 因 mod id 重复而拒绝启动。
+这次删 1.1.7 时遇到一次 `Device or resource busy`：刚拷进去的 26 MB jar
+正被杀软扫描，等 20 秒后重试就能删。**不要**去 kill 其它
+java.exe 来解锁（那些是 Gradle 守护进程，跟锁无关）。
