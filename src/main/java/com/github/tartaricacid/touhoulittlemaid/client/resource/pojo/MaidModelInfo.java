@@ -174,30 +174,36 @@ public class MaidModelInfo implements IModelInfo {
     }
 
     /**
-     * 没有声明 {@code animation} 的模型，补上「坐下时裙摆修正」。
+     * 没有声明 {@code animation} 的模型，补上默认动画。
      *
-     * <p>上游 {@code MaidModelInfo#decorate} 在 {@code animation} 为空时补一份 15 条的
-     * 默认动画表，其中包含 {@code sit/skirt_rotation.js}。本移植版只补这一条，原因：</p>
+     * <p>上游 {@code MaidModelInfo#decorate} 在 {@code animation} 为空时补一份 <b>15 条</b>的
+     * 默认动画表（{@code anewarray 15}，索引 0..14）。本移植版只补其中 2 条，其余 13 条
+     * 已有等价实现，再叠一遍会打架 —— {@code sit/default} 会按 {@code sittingPosture}
+     * 直接写腿骨，而旧版模型的坐姿是由 {@code maid_legacy.animation.json} 的 {@code sit}
+     * 关键帧给的；{@code arm/default}、{@code arm/swing} 同理，已由 {@code armed_pose} /
+     * {@code use_mainhand} / {@code use_offhand} 三支 JSON 姿态替代；{@code head/blink}、
+     * {@code armor/default}、{@code wing/default} 则在 {@code MaidRenderer} /
+     * {@code GeckoMaidEntity} 里逐帧写过。</p>
      *
+     * <p>留下的是<b>没有任何替代实现</b>的两条：</p>
      * <ul>
-     *     <li>其余 14 条在本移植版里已有等价实现，再叠一遍会打架 ——
-     *         {@code sit/default} 会按 {@code sittingPosture} 直接写腿骨，而旧版模型的
-     *         坐姿是由 {@code maid_legacy.animation.json} 的 {@code sit} 关键帧给的；
-     *         {@code arm/default}、{@code arm/swing} 同理，已由 {@code armed_pose} /
-     *         {@code use_mainhand} / {@code use_offhand} 三支 JSON 姿态替代。
-     *         {@code head/blink}、{@code armor/default}、{@code wing/default} 则在
-     *         {@code MaidRenderer} / {@code GeckoMaidEntity} 里逐帧写过。</li>
-     *     <li>而裙摆这一条<b>没有任何替代实现</b>，缺了它就只能看到「坐下时裙子还是站着的形状」。</li>
+     *     <li>{@code sit/skirt_rotation.js} —— 缺了它，坐下时裙子还是站着的形状。
+     *         与模型自带的 {@code skirt} 骨骼无关，只看有没有专用骨骼
+     *         {@code sittingRotationSkirt}（坐下时绕 X 轴抬 -0.567 rad，约 32.5 度）。</li>
+     *     <li>{@code base/float/default.js} —— 让 {@code sinFloat} / {@code cosFloat} /
+     *         {@code _sinFloat} / {@code _cosFloat} 四根骨骼上下浮动，也就是「身边的悬浮物」
+     *         （骚灵三姐妹的乐器、帕秋莉的书、妖梦的半灵……）。上游把它排在默认表最后一条，
+     *         所以只有自带 {@code animation} 的模型才会显式写它 —— 144 个内置模型里仅 3 个
+     *         这么做，另外 23 个含这几根骨骼的模型全靠这张默认表。缺了它，这 26 个角色的
+     *         悬浮物会完全静止。</li>
      * </ul>
-     *
-     * <p>它与模型自带的 {@code skirt} 骨骼无关，只看模型里有没有那根专用骨骼
-     * {@code sittingRotationSkirt}（坐下时绕 X 轴抬 -0.567 rad，约 32.5 度）。
-     * 没有这根骨骼的模型，补了也不会变 —— 见 {@code InnerAnimations#sitSkirtRotation}。</p>
      */
     private void applyDefaultInnerAnimations() {
         if (!this.isGeckoModel && (this.animation == null || this.animation.isEmpty())) {
-            this.animation = Collections.singletonList(new ResourceLocation(TouhouLittleMaid.MOD_ID,
-                    "animation/maid/default/sit/skirt_rotation.js"));
+            // 顺序与上游默认表一致：skirt_rotation 是第 14 条，float/default 是第 15 条
+            this.animation = List.of(
+                    new ResourceLocation(TouhouLittleMaid.MOD_ID, "animation/maid/default/sit/skirt_rotation.js"),
+                    new ResourceLocation(TouhouLittleMaid.MOD_ID, "animation/base/float/default.js"));
         }
     }
 }

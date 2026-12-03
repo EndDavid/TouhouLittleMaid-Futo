@@ -86,9 +86,20 @@ public final class MaidInnerContext {
         return bone.getInitialSnapshot().rotationValueZ;
     }
 
-    /** 上游 {@code setOffsetY}：沿 Y 平移骨骼（模型单位，1 = 1/16 方块）。 */
+    /**
+     * 上游 {@code setOffsetY}：沿 Y 平移骨骼。
+     *
+     * <p><b>乘 16 这一步不能省。</b>上游的 {@code BedrockPart#render} 是
+     * {@code poseStack.translate(offsetX, offsetY, offsetZ)}，{@code offsetY} 的单位就是
+     * <b>方块</b>；而本移植版沿用 GeckoLib 的「模型像素」约定，
+     * {@code RenderUtils#translateMatrixToBone} 渲染时会除以 16。所以上游脚本里的浮点值
+     * 必须先乘 16 才能落进 {@code position}。</p>
+     *
+     * <p>少了这一步，{@code base/float/default.js} 的 {@code ±0.05} 方块会变成
+     * {@code ±0.003} 方块（约 0.05 像素），肉眼等同于静止 —— 也就是骚灵三姐妹的乐器
+     * 「不像上游那样上下浮动」的直接原因。</p>
+     */
     public static void setOffsetY(AnimatedGeoBone bone, float offset) {
-        bone.setPositionY(bone.getInitialSnapshot().positionOffsetY + offset);
+        bone.setPositionY(bone.getInitialSnapshot().positionOffsetY + offset * 16.0F);
     }
 }
-
